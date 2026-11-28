@@ -1,0 +1,273 @@
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import { ABOUT, FALLBACK, SEED_FAQS, WELCOME } from "@/lib/content";
+import { labelSlot, upcomingWorkSlots } from "@/lib/dates";
+
+export type MeetFormat = "zoom" | "offline";
+export type LeadStatus = "new" | "confirmed" | "cancelled";
+
+export type Profile = {
+  name: string;
+  tagline: string;
+  about: string;
+  welcome: string;
+  fallback: string;
+  city: string;
+  address: string;
+  duration: string;
+};
+
+export type Faq = { id: string; q: string; a: string };
+
+export type Slot = {
+  id: string;
+  date: string;
+  time: string;
+  formats: MeetFormat[];
+  leadId: string | null;
+};
+
+export type Lead = {
+  id: string;
+  createdAt: string;
+  company: string;
+  owner: string;
+  contactName: string;
+  phone: string;
+  note: string;
+  format: MeetFormat;
+  slotId: string;
+  slotLabel: string;
+  status: LeadStatus;
+};
+
+export type DraftLead = {
+  company: string;
+  owner: string;
+  contactName: string;
+  phone: string;
+  note: string;
+  format: MeetFormat;
+  slotId: string;
+};
+
+type BookResult = { ok: true; lead: Lead } | { ok: false; reason: string };
+type StatusResult = { ok: true } | { ok: false; reason: string };
+
+type Persisted = {
+  profile: Profile;
+  faqs: Faq[];
+  slots: Slot[];
+  leads: Lead[];
+};
+
+type StudioState = Persisted & {
+  updateProfile: (patch: Partial<Profile>) => void;
+  addFaq: () => void;
+  updateFaq: (id: string, patch: Partial<Pick<Faq, "q" | "a">>) => void;
+  removeFaq: (id: string) => void;
+  addSlot: (date: string, time: string, formats: MeetFormat[]) => void;
+  addWorkWeek: () => void;
+  removeSlot: (id: string) => void;
+  book: (draft: DraftLead) => BookResult;
+  setStatus: (id: string, status: LeadStatus) => StatusResult;
+  reset: () => void;
+};
+
+export const STATUS_LABEL: Record<LeadStatus, string> = {
+  new: "Новая",
+  confirmed: "Подтверждена",
+  cancelled: "Отклонена",
+};
+
+function seedSlots(): Slot[] {
+  return upcomingWorkSlots(4, ["11:00", "15:00"]).map((slot) => ({
+    id: `slot-${slot.date}-${slot.time}`,
+    date: slot.date,
+    time: slot.time,
+    formats: ["zoom", "offline"],
+    leadId: null,
+  }));
+}
+
+function seedProfile(): Profile {
+  return {
+    name: "Vanta Studio",
+    tagline: "Студия, которая начинает с разговора",
+    about: ABOUT,
+    welcome: WELCOME,
+    fallback: FALLBACK,
+    city: "Город пока не указан",
+    address: "Адрес офлайн-встречи задаётся в кабинете",
+    duration: "40 минут",
+  };
+}
+
+function fresh(): Persisted {
+  return {
+    profile: seedProfile(),
+    faqs: SEED_FAQS.map((faq) => ({ ...faq })),
+    slots: seedSlots(),
+    leads: [],
+  };
+}
+
+function uid(): string {
+  return crypto.randomUUID();
+}
+
+export const useStudio = create<StudioState>()(
+  persist(
+    (set, get) => ({
+      ...fresh(),
+      updateProfile: (patch) => set({ profile: { ...get().profile, ...patch } }),
+      addFaq: () => set({ faqs: [...get().faqs, { id: uid(), q: "", a: "" }] }),
+      updateFaq: (id, patch) =>
+        set({
+          faqs: get().faqs.map((faq) => (faq.id === id ? { ...faq, ...patch } : faq)),
+        }),
+      removeFaq: (id) => set({ faqs: get().faqs.filter((faq) => faq.id !== id) }),
+      addSlot: (date, time, formats) => {
+        if (!date || !time || formats.length === 0) return;
+        const existing = get().slots.find((slot) => slot.date === date && slot.time === time);
+        if (existing) {
+          const merged = Array.from(new Set([...existing.formats, ...formats]));
+          set({
+            slots: get().slots.map((slot) =>
+              slot.id === existing.id ? { ...slot, formats: merged } : slot,
+            ),
+          });
+          return;
+        }
+        set({
+          slots: [
+            ...get().slots,
+            { id: uid(), date, time, formats: [...formats], leadId: null },
+          ],
+        });
+      },
+      addWorkWeek: () => {
+        for (const slot of upcomingWorkSlots(5, ["11:00", "16:00"])) {
+          get().addSlot(slot.date, slot.time, ["zoom", "offline"]);
+        }
+      },
+      removeSlot: (id) => {
+        const slot = get().slots.find((item) => item.id === id);
+        if (!slot || slot.leadId) return;
+        set({ slots: get().slots.filter((item) => item.id !== id) });
+      },
+      book: (draft) => {
+        const slot = get().slots.find((item) => item.id === draft.slotId);
+        if (!slot || slot.leadId) return { ok: false, reason: "Это окно уже заняли. Выберите другое." };
+        if (!slot.formats.includes(draft.format)) {
+          return { ok: false, reason: "На это окно такой формат не открыт." };
+        }
+        const lead: Lead = {
+          id: uid(),
+          createdAt: new Date().toISOString(),
+          company: draft.company,
+          owner: draft.owner,
+          contactName: draft.contactName,
+          phone: draft.phone,
+          note: draft.note,
+          format: draft.format,
+          slotId: slot.id,
+          slotLabel: labelSlot(slot.date, slot.time),
+          status: "new",
+        };
+        set({
+          leads: [lead, ...get().leads],
+          slots: get().slots.map((item) => (item.id === slot.id ? { ...item, leadId: lead.id } : item)),
+        });
+        return { ok: true, lead };
+      },
+      setStatus: (id, status) => {
+        const lead = get().leads.find((item) => item.id === id);
+        if (!lead) return { ok: false, reason: "Заявка не найдена" };
+        const slot = get().slots.find((item) => item.id === lead.slotId);
+        if (status !== "cancelled" && slot?.leadId && slot.leadId !== lead.id) {
+          return { ok: false, reason: "Окно уже занято другой заявкой" };
+        }
+        set({
+          leads: get().leads.map((item) => (item.id === id ? { ...item, status } : item)),
+          slots: get().slots.map((item) => {
+            if (item.id !== lead.slotId) return item;
+            if (status === "cancelled") return { ...item, leadId: null };
+            return { ...item, leadId: lead.id };
+          }),
+        });
+        return { ok: true };
+      },
+      reset: () => set(fresh()),
+    }),
+    {
+      name: "vanta-studio-v1",
+      skipHydration: true,
+      version: 1,
+      partialize: (state) => ({
+        profile: state.profile,
+        faqs: state.faqs,
+        slots: state.slots,
+        leads: state.leads,
+      }),
+      merge: (persisted, current) => {
+        const saved = persisted as Partial<Persisted> | undefined;
+        if (!saved?.profile) return current;
+        return {
+          ...current,
+          profile: { ...current.profile, ...saved.profile },
+          faqs: Array.isArray(saved.faqs) ? saved.faqs : current.faqs,
+          slots: Array.isArray(saved.slots) ? saved.slots : current.slots,
+          leads: Array.isArray(saved.leads) ? saved.leads : current.leads,
+        };
+      },
+    },
+  ),
+);
+
+export function useStudioReady(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const finish = () => {
+      if (live) setReady(true);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "vanta-studio-v1") void useStudio.persist.rehydrate();
+    };
+    window.addEventListener("storage", onStorage);
+    try {
+      const pending = useStudio.persist.rehydrate();
+      if (pending && typeof (pending as Promise<unknown>).then === "function") {
+        void (pending as Promise<unknown>).then(finish, finish);
+      } else finish();
+    } catch {
+      finish();
+    }
+    return () => {
+      live = false;
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+  return ready;
+}
+
+export function leadsPlain(leads: Lead[]): string {
+  if (leads.length === 0) return "Заявок нет.";
+  return leads
+    .map((lead) =>
+      [
+        lead.company,
+        `Владелец: ${lead.owner}`,
+        `На встрече: ${lead.contactName}`,
+        `Телефон: ${lead.phone}`,
+        `${lead.format === "zoom" ? "Zoom" : "Офлайн"} · ${lead.slotLabel}`,
+        `Статус: ${STATUS_LABEL[lead.status]}`,
+        lead.note ? `Комментарий: ${lead.note}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    )
+    .join("\n\n");
+}

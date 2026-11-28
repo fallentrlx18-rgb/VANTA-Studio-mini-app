@@ -1,0 +1,538 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { MapPin, RotateCcw, Send, Video } from "lucide-react";
+import { AdminLink, ClientFrame, TopBar } from "@/components/client-frame";
+import { Button } from "@/components/ui/button";
+import { WELCOME } from "@/lib/content";
+import { compareWhen, isPast, labelDate, labelSlot, phoneDigits } from "@/lib/dates";
+import {
+  useStudio,
+  useStudioReady,
+  type Faq,
+  type Lead,
+  type MeetFormat,
+  type Slot,
+} from "@/lib/studio-store";
+
+type Kind = "none" | "about" | "faq" | "format" | "slots" | "form";
+
+type ChatMsg = {
+  id: string;
+  role: "bot" | "me";
+  text: string;
+  kind: Kind;
+  format?: MeetFormat;
+  slotId?: string;
+  live: boolean;
+  done?: boolean;
+};
+
+function welcomeMsg(text: string): ChatMsg {
+  return { id: "welcome", role: "bot", text, kind: "none", live: false };
+}
+
+export function ChatApp() {
+  const ready = useStudioReady();
+  if (!ready) return <ChatBoot />;
+  return <ChatLive />;
+}
+
+function ChatBoot() {
+  return (
+    <ClientFrame>
+      <TopBar action={<AdminLink />} title="Vanta Studio" />
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-4">
+        <p className="max-w-xs rounded-3xl bg-surface px-4 py-3 whitespace-pre-wrap">{WELCOME}</p>
+      </div>
+    </ClientFrame>
+  );
+}
+
+function ChatLive() {
+  const seq = useRef(0);
+  const endRef = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState("");
+  const [messages, setMessages] = useState<ChatMsg[]>(() => [
+    welcomeMsg(useStudio.getState().profile.welcome),
+  ]);
+
+  function nextId() {
+    seq.current += 1;
+    return `m${seq.current}`;
+  }
+
+  function append(...next: ChatMsg[]) {
+    setMessages((prev) => [...prev.map((msg) => (msg.live ? { ...msg, live: false } : msg)), ...next]);
+  }
+
+  function userMsg(text: string): ChatMsg {
+    return { id: nextId(), role: "me", text, kind: "none", live: false };
+  }
+
+  function botMsg(text: string, kind: Kind = "none", extra?: Partial<ChatMsg>): ChatMsg {
+    return { id: nextId(), role: "bot", text, kind, live: kind !== "none", ...extra };
+  }
+
+  function restart() {
+    setMessages([
+      { ...welcomeMsg(useStudio.getState().profile.welcome), id: nextId() },
+    ]);
+  }
+
+  function openAbout(text = "О студии") {
+    append(userMsg(text), botMsg("Коротко о студии.", "about"));
+  }
+
+  function openFaq(text = "Вопросы") {
+    append(userMsg(text), botMsg("Частые вопросы. Нажмите — отвечу сразу.", "faq"));
+  }
+
+  function openFormat(text = "Запись") {
+    append(userMsg(text), botMsg("Куда записать: созвон в Zoom или офлайн?", "format"));
+  }
+
+  function chooseFormat(format: MeetFormat) {
+    const label = format === "zoom" ? "Zoom" : "Офлайн";
+    const slots = freeSlots(format);
+    if (slots.length === 0) {
+      append(
+        userMsg(label),
+        botMsg(
+          format === "zoom"
+            ? "На Zoom свободных окон нет. Можно выбрать офлайн или подождать, пока студия откроет время."
+            : "Офлайн-окон нет. Можно выбрать Zoom или подождать новые слоты.",
+          "format",
+        ),
+      );
+      return;
+    }
+    const profile = useStudio.getState().profile;
+    const where =
+      format === "zoom"
+        ? "Ссылку на Zoom пришлём после подтверждения."
+        : profile.address;
+    append(userMsg(label), botMsg(`Свободное время · ${label}. ${where}`, "slots", { format }));
+  }
+
+  function chooseSlot(slot: Slot, format: MeetFormat) {
+    if (slot.leadId || isPast(slot.date, slot.time)) return;
+    append(
+      userMsg(labelSlot(slot.date, slot.time)),
+      botMsg("Чтобы удержать окно, заполните анкету. Без неё заявка не создаётся.", "form", {
+        format,
+        slotId: slot.id,
+      }),
+    );
+  }
+
+  function askFaq(faq: Faq) {
+    append(userMsg(faq.q), botMsg(faq.a));
+  }
+
+  function onAccepted(lead: Lead) {
+    const profile = useStudio.getState().profile;
+    const where =
+      lead.format === "zoom"
+        ? "Формат: Zoom. Ссылку пришлём, когда заявка будет подтверждена."
+        : `Формат: офлайн. ${profile.address}`;
+    const text = `Заявка принята.\n${lead.company} · на встрече ${lead.contactName}.\n${lead.slotLabel}.\n${where}\nНомер для связи: ${lead.phone}.`;
+    setMessages((prev) => [
+      ...prev.map((msg) => (msg.live ? { ...msg, live: false, done: true } : msg)),
+      { id: nextId(), role: "bot" as const, text, kind: "none" as const, live: false },
+    ]);
+  }
+
+  function onAsk(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    setDraft("");
+    const lower = text.toLowerCase();
+    if (/^(привет|здравствуйте|здравствуй|добрый день|добрый вечер|доброе утро|hello|hi)[!.?\s]*$/.test(lower)) {
+      append(userMsg(text), botMsg("На связи. Могу рассказать о студии, ответить на вопрос или записать на встречу."));
+      return;
+    }
+    if (/о студии|о компании|о вас|кто вы|чем занима/.test(lower)) {
+      openAbout(text);
+      return;
+    }
+    if (/^вопросы?[!.?\s]*$/.test(lower) || /что умеешь|помощь/.test(lower)) {
+      openFaq(text);
+      return;
+    }
+    const faq = matchFaq(text, useStudio.getState().faqs);
+    if (faq) {
+      append(userMsg(text), botMsg(faq.a));
+      return;
+    }
+    if (/запис|встреч|созвон|свободн/.test(lower)) {
+      openFormat(text);
+      return;
+    }
+    append(userMsg(text), botMsg(useStudio.getState().profile.fallback, "faq"));
+  }
+
+  const name = useStudio((state) => state.profile.name);
+
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    endRef.current?.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "end" });
+  }, [messages]);
+
+  return (
+    <ClientFrame>
+      <TopBar
+        title={name.trim() || "Vanta Studio"}
+        action={
+          <div className="flex items-center gap-2">
+            <Button tone="ghost" onClick={restart} className="px-3">
+              <RotateCcw className="size-4" />
+              Заново
+            </Button>
+            <AdminLink />
+          </div>
+        }
+      />
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-4" aria-live="polite">
+        {messages.map((msg) => (
+          <Message
+            key={msg.id}
+            msg={msg}
+            onFormat={chooseFormat}
+            onSlot={chooseSlot}
+            onFaq={askFaq}
+            onAccepted={onAccepted}
+          />
+        ))}
+        <div ref={endRef} />
+      </div>
+      <footer className="shrink-0 border-t border-line px-4 py-3">
+        <div className="mb-3 flex flex-wrap gap-2">
+          <Button tone="quiet" onClick={() => openAbout()}>
+            О студии
+          </Button>
+          <Button tone="quiet" onClick={() => openFormat()}>
+            Запись
+          </Button>
+          <Button tone="quiet" onClick={() => openFaq()}>
+            Вопросы
+          </Button>
+        </div>
+        <form onSubmit={onAsk} className="flex gap-2">
+          <input
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            className="field field-line min-w-0 flex-1"
+            placeholder="Напишите вопрос"
+            aria-label="Вопрос боту"
+          />
+          <Button type="submit" tone="accent" className="w-11 px-0" aria-label="Отправить">
+            <Send className="size-4" />
+          </Button>
+        </form>
+      </footer>
+    </ClientFrame>
+  );
+}
+
+function Message({
+  msg,
+  onFormat,
+  onSlot,
+  onFaq,
+  onAccepted,
+}: {
+  msg: ChatMsg;
+  onFormat: (format: MeetFormat) => void;
+  onSlot: (slot: Slot, format: MeetFormat) => void;
+  onFaq: (faq: Faq) => void;
+  onAccepted: (lead: Lead) => void;
+}) {
+  const mine = msg.role === "me";
+  const widget = msg.kind !== "none";
+  return (
+    <article
+      className={
+        mine
+          ? "ml-auto w-fit max-w-xs rounded-3xl bg-accent px-4 py-3 text-accent-ink"
+          : widget
+            ? "w-full max-w-sm rounded-3xl bg-surface p-2 text-ink"
+            : "w-fit max-w-xs rounded-3xl bg-surface px-4 py-3 text-ink"
+      }
+    >
+      <p className={widget ? "px-2 pt-2 whitespace-pre-wrap break-words" : "whitespace-pre-wrap break-words"}>
+        {msg.text}
+      </p>
+      {msg.kind === "about" ? <AboutCard /> : null}
+      {msg.kind === "faq" ? <FaqList live={msg.live} onAsk={onFaq} /> : null}
+      {msg.kind === "format" && msg.live ? <FormatPicker onPick={onFormat} /> : null}
+      {msg.kind === "slots" && msg.format ? (
+        <SlotPicker format={msg.format} live={msg.live} onPick={(slot) => onSlot(slot, msg.format as MeetFormat)} />
+      ) : null}
+      {msg.kind === "form" && msg.format && msg.slotId ? (
+        msg.live ? (
+          <IntakeForm format={msg.format} slotId={msg.slotId} onAccepted={onAccepted} />
+        ) : (
+          <p className="px-2 pt-2 text-sm text-muted">{msg.done ? "Анкета отправлена" : "Анкета закрыта"}</p>
+        )
+      ) : null}
+    </article>
+  );
+}
+
+function AboutCard() {
+  const profile = useStudio((state) => state.profile);
+  const parts = profile.about
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return (
+    <div className="mt-2 rounded-2xl bg-canvas px-3 py-3">
+      <p className="font-display text-2xl leading-none">{profile.tagline}</p>
+      <div className="mt-3 flex flex-col gap-3 text-sm">
+        {parts.map((part, index) => (
+          <p key={index}>{part}</p>
+        ))}
+      </div>
+      <dl className="mt-3 flex flex-col gap-2 border-t border-line pt-3 text-sm">
+        <div>
+          <dt className="text-muted">Длительность</dt>
+          <dd>{profile.duration}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Город</dt>
+          <dd>{profile.city}</dd>
+        </div>
+        <div>
+          <dt className="text-muted">Офлайн</dt>
+          <dd>{profile.address}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
+function FaqList({ live, onAsk }: { live: boolean; onAsk: (faq: Faq) => void }) {
+  const faqs = useStudio((state) => state.faqs).filter((faq) => faq.q.trim() && faq.a.trim());
+  if (!live) return null;
+  if (faqs.length === 0) {
+    return <p className="px-2 pt-2 text-sm text-muted">Вопросов пока нет — их добавляют в админке.</p>;
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      {faqs.map((faq) => (
+        <button
+          key={faq.id}
+          type="button"
+          onClick={() => onAsk(faq)}
+          className="min-h-11 rounded-2xl bg-canvas px-3 py-2 text-left text-sm hover:bg-raised"
+        >
+          {faq.q}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function FormatPicker({ onPick }: { onPick: (format: MeetFormat) => void }) {
+  return (
+    <div className="mt-2 flex flex-col gap-1">
+      <button
+        type="button"
+        onClick={() => onPick("zoom")}
+        className="min-h-11 rounded-2xl bg-canvas px-3 py-3 text-left hover:bg-raised"
+      >
+        <span className="flex items-center gap-2 font-medium">
+          <Video className="size-4" />
+          Zoom
+        </span>
+        <span className="mt-1 block text-sm text-muted">Созвон, ссылку пришлём после подтверждения</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => onPick("offline")}
+        className="min-h-11 rounded-2xl bg-canvas px-3 py-3 text-left hover:bg-raised"
+      >
+        <span className="flex items-center gap-2 font-medium">
+          <MapPin className="size-4" />
+          Офлайн
+        </span>
+        <span className="mt-1 block text-sm text-muted">Встреча по адресу студии</span>
+      </button>
+    </div>
+  );
+}
+
+function SlotPicker({
+  format,
+  live,
+  onPick,
+}: {
+  format: MeetFormat;
+  live: boolean;
+  onPick: (slot: Slot) => void;
+}) {
+  const slots = useStudio((state) => state.slots);
+  if (!live) return null;
+  const visible = slots
+    .filter((slot) => !slot.leadId && slot.formats.includes(format) && !isPast(slot.date, slot.time))
+    .sort(compareWhen);
+  if (visible.length === 0) {
+    return <p className="px-2 pt-2 text-sm text-muted">Свободных окон не осталось.</p>;
+  }
+  const groups = new Map<string, Slot[]>();
+  for (const slot of visible) {
+    const list = groups.get(slot.date) ?? [];
+    list.push(slot);
+    groups.set(slot.date, list);
+  }
+  return (
+    <div className="mt-2 flex flex-col gap-3">
+      {Array.from(groups.entries()).map(([date, items]) => (
+        <div key={date}>
+          <p className="px-2 pb-1 text-sm text-muted">{labelDate(date)}</p>
+          <div className="flex flex-col gap-1">
+            {items.map((slot) => (
+              <button
+                key={slot.id}
+                type="button"
+                onClick={() => onPick(slot)}
+                className="h-11 rounded-2xl bg-canvas px-3 text-left text-sm tabular-nums hover:bg-raised"
+              >
+                {slot.time}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function IntakeForm({
+  format,
+  slotId,
+  onAccepted,
+}: {
+  format: MeetFormat;
+  slotId: string;
+  onAccepted: (lead: Lead) => void;
+}) {
+  const book = useStudio((state) => state.book);
+  const sent = useRef(false);
+  const [company, setCompany] = useState("");
+  const [owner, setOwner] = useState("");
+  const [contactName, setContactName] = useState("");
+  const [phone, setPhone] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sent.current) return;
+    if (company.trim().length < 2) return setError("Укажите компанию.");
+    if (owner.trim().length < 2) return setError("Кто владелец или руководитель?");
+    if (contactName.trim().length < 2) return setError("С кем будет разговор?");
+    if (phoneDigits(phone).length < 10) return setError("Нужен номер: хотя бы 10 цифр.");
+    const result = book({
+      company: company.trim(),
+      owner: owner.trim(),
+      contactName: contactName.trim(),
+      phone: phone.trim(),
+      note: note.trim(),
+      format,
+      slotId,
+    });
+    if (!result.ok) return setError(result.reason);
+    sent.current = true;
+    onAccepted(result.lead);
+  }
+
+  return (
+    <form onSubmit={submit} className="mt-2 flex flex-col gap-3 rounded-2xl bg-canvas p-3">
+      <Field label="Компания" value={company} onChange={setCompany} placeholder="Название" autoComplete="organization" />
+      <Field label="Владелец" value={owner} onChange={setOwner} placeholder="Кто принимает решения" autoComplete="name" />
+      <Field
+        label="С кем разговор"
+        value={contactName}
+        onChange={setContactName}
+        placeholder="Кто будет на встрече"
+        autoComplete="name"
+      />
+      <Field label="Телефон" value={phone} onChange={setPhone} placeholder="+7 …" autoComplete="tel" inputMode="tel" />
+      <label className="flex flex-col gap-2 text-sm text-muted">
+        Комментарий
+        <textarea
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          className="field field-area min-h-20"
+          placeholder="Задача в двух словах, можно пустым"
+        />
+      </label>
+      {error ? <p className="text-sm text-accent">{error}</p> : null}
+      <Button type="submit" tone="accent">
+        Отправить анкету
+      </Button>
+    </form>
+  );
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  placeholder,
+  autoComplete,
+  inputMode,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  autoComplete?: string;
+  inputMode?: "tel" | "text";
+}) {
+  return (
+    <label className="flex flex-col gap-2 text-sm text-muted">
+      {label}
+      <input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="field field-line"
+        placeholder={placeholder}
+        autoComplete={autoComplete}
+        inputMode={inputMode}
+      />
+    </label>
+  );
+}
+
+function freeSlots(format: MeetFormat): Slot[] {
+  return useStudio
+    .getState()
+    .slots.filter((slot) => !slot.leadId && slot.formats.includes(format) && !isPast(slot.date, slot.time))
+    .sort(compareWhen);
+}
+
+function matchFaq(text: string, faqs: Faq[]): Faq | null {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-zа-яё0-9\s]/gi, " ")
+    .split(/\s+/)
+    .filter((word) => word.length > 3);
+  if (words.length === 0) return null;
+  let best: Faq | null = null;
+  let bestScore = 0;
+  for (const faq of faqs) {
+    if (!faq.q.trim() || !faq.a.trim()) continue;
+    const hay = `${faq.q} ${faq.a}`.toLowerCase();
+    let hits = 0;
+    for (const word of words) if (hay.includes(word)) hits += 1;
+    const score = hits / words.length;
+    if (score > bestScore) {
+      bestScore = score;
+      best = faq;
+    }
+  }
+  if (!best || bestScore < 0.34) return null;
+  return best;
+}

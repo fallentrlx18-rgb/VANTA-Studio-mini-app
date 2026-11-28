@@ -1,0 +1,487 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Link } from "@tanstack/react-router";
+import { Check, Plus, Trash2 } from "lucide-react";
+import { Mark } from "@/components/mark";
+import { Button, buttonStyles } from "@/components/ui/button";
+import { compareWhen, isoDate, isPast, labelDate, labelSlot, labelStamp } from "@/lib/dates";
+import {
+  leadsPlain,
+  STATUS_LABEL,
+  useStudio,
+  useStudioReady,
+  type LeadStatus,
+  type MeetFormat,
+} from "@/lib/studio-store";
+
+type Tab = "studio" | "bot" | "slots" | "leads";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "studio", label: "Студия" },
+  { id: "bot", label: "Бот" },
+  { id: "slots", label: "Время" },
+  { id: "leads", label: "Заявки" },
+];
+
+export function AdminApp() {
+  const ready = useStudioReady();
+  if (!ready) return <AdminBoot />;
+  return <AdminLive />;
+}
+
+function AdminBoot() {
+  return (
+    <main className="min-h-dvh bg-canvas px-5 py-8 text-ink">
+      <p className="text-xs font-medium tracking-widest text-muted">VANTA STUDIO</p>
+      <h1 className="mt-3 font-display text-4xl leading-none">Кабинет</h1>
+      <p className="mt-4 max-w-xl text-muted">Тексты бота, окна для встреч и входящие анкеты.</p>
+    </main>
+  );
+}
+
+function AdminLive() {
+  const [tab, setTab] = useState<Tab>("leads");
+  const newCount = useStudio((state) => state.leads.filter((lead) => lead.status === "new").length);
+  return (
+    <main className="min-h-dvh bg-canvas text-ink">
+      <header className="flex h-16 items-center justify-between gap-3 border-b border-line px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          <Mark className="size-9" />
+          <div className="min-w-0">
+            <p className="truncate font-display text-xl leading-none">Кабинет</p>
+            <p className="truncate text-sm text-muted">Vanta Studio</p>
+          </div>
+        </div>
+        <Link to="/" className={buttonStyles({ tone: "quiet" })}>
+          Как клиент
+        </Link>
+      </header>
+      <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6">
+        <div>
+          <p className="text-xs font-medium tracking-widest text-muted">VANTA STUDIO</p>
+          <h1 className="mt-2 font-display text-4xl leading-none">Настройка бота</h1>
+          <p className="mt-3 max-w-2xl text-sm text-muted">
+            Тестовый контур. Заявки и тексты хранятся в этом браузере. Живого Telegram ещё нет — сначала
+            прогоните сценарий глазами клиента, потом подключим бота.
+          </p>
+        </div>
+        <Stats />
+        <div className="flex flex-wrap gap-2" role="tablist">
+          {TABS.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === item.id}
+              onClick={() => setTab(item.id)}
+              className={buttonStyles({ tone: tab === item.id ? "accent" : "quiet" })}
+            >
+              {item.label}
+              {item.id === "leads" && newCount > 0 ? ` · ${newCount}` : ""}
+            </button>
+          ))}
+        </div>
+        <div className={tab === "studio" ? "block" : "hidden"}>
+          <StudioPanel />
+        </div>
+        <div className={tab === "bot" ? "block" : "hidden"}>
+          <BotPanel />
+        </div>
+        <div className={tab === "slots" ? "block" : "hidden"}>
+          <SlotsPanel />
+        </div>
+        <div className={tab === "leads" ? "block" : "hidden"}>
+          <LeadsPanel />
+        </div>
+        <ResetBar />
+      </div>
+    </main>
+  );
+}
+
+function Stats() {
+  const slots = useStudio((state) => state.slots);
+  const leads = useStudio((state) => state.leads);
+  const open = slots.filter((slot) => !slot.leadId && !isPast(slot.date, slot.time)).length;
+  const fresh = leads.filter((lead) => lead.status === "new").length;
+  const items = [
+    { k: "Свободных окон", v: String(open) },
+    { k: "Новых заявок", v: String(fresh) },
+    { k: "Всего анкет", v: String(leads.length) },
+  ];
+  return (
+    <dl className="grid gap-3 sm:grid-cols-3">
+      {items.map((item) => (
+        <div key={item.k} className="rounded-2xl bg-surface px-4 py-4 shadow-ring">
+          <dt className="text-sm text-muted">{item.k}</dt>
+          <dd className="mt-1 font-display text-4xl leading-none tabular-nums">{item.v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function StudioPanel() {
+  const profile = useStudio((state) => state.profile);
+  const updateProfile = useStudio((state) => state.updateProfile);
+  return (
+    <section className="flex flex-col gap-4 rounded-3xl bg-surface p-4">
+      <div>
+        <h2 className="font-display text-3xl leading-none">О студии</h2>
+        <p className="mt-2 text-sm text-muted">
+          Это читает клиент по кнопке «О студии». Черновик можно заменить на ваш текст про Vanta Studio.
+        </p>
+      </div>
+      <div className="grid gap-4 md:grid-cols-2">
+        <Label text="Название">
+          <input className="field field-line" value={profile.name} onChange={(event) => updateProfile({ name: event.target.value })} />
+        </Label>
+        <Label text="Короткая строка">
+          <input
+            className="field field-line"
+            value={profile.tagline}
+            onChange={(event) => updateProfile({ tagline: event.target.value })}
+          />
+        </Label>
+        <Label text="Город">
+          <input className="field field-line" value={profile.city} onChange={(event) => updateProfile({ city: event.target.value })} />
+        </Label>
+        <Label text="Длительность встречи">
+          <input
+            className="field field-line"
+            value={profile.duration}
+            onChange={(event) => updateProfile({ duration: event.target.value })}
+          />
+        </Label>
+        <div className="md:col-span-2">
+          <Label text="Адрес для офлайна">
+            <input
+              className="field field-line"
+              value={profile.address}
+              onChange={(event) => updateProfile({ address: event.target.value })}
+            />
+          </Label>
+        </div>
+        <div className="md:col-span-2">
+          <Label text="Текст «О студии»">
+            <textarea
+              className="field field-area"
+              value={profile.about}
+              onChange={(event) => updateProfile({ about: event.target.value })}
+            />
+          </Label>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function BotPanel() {
+  const profile = useStudio((state) => state.profile);
+  const updateProfile = useStudio((state) => state.updateProfile);
+  const faqs = useStudio((state) => state.faqs);
+  const addFaq = useStudio((state) => state.addFaq);
+  const updateFaq = useStudio((state) => state.updateFaq);
+  const removeFaq = useStudio((state) => state.removeFaq);
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="rounded-3xl bg-surface p-4">
+        <h2 className="font-display text-3xl leading-none">Что говорит бот</h2>
+        <div className="mt-4 grid gap-4">
+          <Label text="Приветствие">
+            <textarea
+              className="field field-area"
+              value={profile.welcome}
+              onChange={(event) => updateProfile({ welcome: event.target.value })}
+            />
+          </Label>
+          <Label text="Если бот не знает ответ">
+            <textarea
+              className="field field-area min-h-24"
+              value={profile.fallback}
+              onChange={(event) => updateProfile({ fallback: event.target.value })}
+            />
+          </Label>
+        </div>
+      </div>
+      <div className="rounded-3xl bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 className="font-display text-3xl leading-none">Вопросы и ответы</h2>
+          <Button tone="quiet" onClick={addFaq}>
+            <Plus className="size-4" />
+            Вопрос
+          </Button>
+        </div>
+        <div className="mt-4 flex flex-col gap-4">
+          {faqs.length === 0 ? <p className="text-sm text-muted">Пока пусто. Добавьте хотя бы три частых вопроса.</p> : null}
+          {faqs.map((faq) => (
+            <div key={faq.id} className="rounded-2xl bg-canvas p-3">
+              <Label text="Вопрос">
+                <input className="field field-line" value={faq.q} onChange={(event) => updateFaq(faq.id, { q: event.target.value })} />
+              </Label>
+              <div className="mt-3">
+                <Label text="Ответ">
+                  <textarea
+                    className="field field-area min-h-24"
+                    value={faq.a}
+                    onChange={(event) => updateFaq(faq.id, { a: event.target.value })}
+                  />
+                </Label>
+              </div>
+              <div className="mt-3">
+                <Button tone="ghost" onClick={() => removeFaq(faq.id)} className="px-3">
+                  <Trash2 className="size-4" />
+                  Убрать
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SlotsPanel() {
+  const slots = useStudio((state) => state.slots);
+  const addSlot = useStudio((state) => state.addSlot);
+  const addWorkWeek = useStudio((state) => state.addWorkWeek);
+  const removeSlot = useStudio((state) => state.removeSlot);
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  const [date, setDate] = useState(isoDate(tomorrow));
+  const [time, setTime] = useState("12:00");
+  const [zoom, setZoom] = useState(true);
+  const [offline, setOffline] = useState(true);
+  const [error, setError] = useState("");
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const formats: MeetFormat[] = [];
+    if (zoom) formats.push("zoom");
+    if (offline) formats.push("offline");
+    if (!date || !time) return setError("Нужны дата и время.");
+    if (formats.length === 0) return setError("Отметьте Zoom, офлайн или оба.");
+    addSlot(date, time, formats);
+    setError("");
+  }
+
+  const ordered = [...slots].sort(compareWhen);
+
+  return (
+    <section className="flex flex-col gap-4">
+      <form onSubmit={submit} className="rounded-3xl bg-surface p-4">
+        <h2 className="font-display text-3xl leading-none">Открыть окно</h2>
+        <p className="mt-2 text-sm text-muted">Клиент увидит его, только если формат совпадает и окно ещё свободно.</p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <Label text="Дата">
+            <input type="date" className="field field-line" value={date} onChange={(event) => setDate(event.target.value)} />
+          </Label>
+          <Label text="Время">
+            <input type="time" className="field field-line" value={time} onChange={(event) => setTime(event.target.value)} />
+          </Label>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button tone={zoom ? "accent" : "quiet"} aria-pressed={zoom} onClick={() => setZoom((value) => !value)}>
+            Zoom
+          </Button>
+          <Button tone={offline ? "accent" : "quiet"} aria-pressed={offline} onClick={() => setOffline((value) => !value)}>
+            Офлайн
+          </Button>
+        </div>
+        {error ? <p className="mt-3 text-sm text-accent">{error}</p> : null}
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button type="submit">Добавить слот</Button>
+          <Button tone="quiet" onClick={addWorkWeek}>
+            Открыть 5 рабочих дней
+          </Button>
+        </div>
+      </form>
+      <div className="rounded-3xl bg-surface p-4">
+        <h2 className="font-display text-3xl leading-none">Расписание</h2>
+        {ordered.length === 0 ? <p className="mt-3 text-sm text-muted">Окон нет. Добавьте первое.</p> : null}
+        <ul className="mt-2">
+          {ordered.map((slot) => {
+            const past = isPast(slot.date, slot.time);
+            const taken = Boolean(slot.leadId);
+            return (
+              <li key={slot.id} className="flex items-center justify-between gap-3 border-b border-line py-3 last:border-b-0">
+                <div className="min-w-0">
+                  <p className="tabular-nums">{labelSlot(slot.date, slot.time)}</p>
+                  <p className="text-sm text-muted">
+                    {slot.formats.map((format) => (format === "zoom" ? "Zoom" : "Офлайн")).join(" · ")}
+                    {taken ? " · занято" : " · свободно"}
+                    {past ? " · прошло" : ""}
+                  </p>
+                </div>
+                <Button tone="ghost" className="w-11 px-0" aria-label="Убрать слот" disabled={taken} onClick={() => removeSlot(slot.id)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function LeadsPanel() {
+  const leads = useStudio((state) => state.leads);
+  const setStatus = useStudio((state) => state.setStatus);
+  const [filter, setFilter] = useState<"all" | LeadStatus>("all");
+  const [copied, setCopied] = useState("");
+  const [plain, setPlain] = useState("");
+  const [error, setError] = useState("");
+  const visible = leads.filter((lead) => (filter === "all" ? true : lead.status === filter));
+
+  async function copyAll() {
+    const text = leadsPlain(leads);
+    setPlain(text);
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied("Скопировано");
+    } catch {
+      setCopied("Выделите текст ниже");
+    }
+  }
+
+  function change(id: string, status: LeadStatus) {
+    const result = setStatus(id, status);
+    setError(result.ok ? "" : result.reason);
+  }
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["all", "Все"],
+              ["new", "Новые"],
+              ["confirmed", "Подтверждённые"],
+              ["cancelled", "Отклонённые"],
+            ] as const
+          ).map(([id, label]) => (
+            <Button key={id} tone={filter === id ? "accent" : "quiet"} onClick={() => setFilter(id)}>
+              {label}
+            </Button>
+          ))}
+        </div>
+        <Button tone="line" onClick={() => void copyAll()}>
+          {copied || "Скопировать"}
+        </Button>
+      </div>
+      {error ? <p className="text-sm text-accent">{error}</p> : null}
+      {plain ? (
+        <textarea className="field field-area" readOnly value={plain} aria-label="Текст заявок" />
+      ) : null}
+      {visible.length === 0 ? (
+        <div className="rounded-3xl bg-surface px-4 py-8">
+          <h2 className="font-display text-3xl leading-none">Пока пусто</h2>
+          <p className="mt-2 max-w-lg text-sm text-muted">
+            Откройте вид клиента, запишитесь на окно и заполните анкету. Заявка появится здесь: компания,
+            владелец, контакт и телефон.
+          </p>
+          <Link to="/" className={`${buttonStyles({ tone: "accent" })} mt-4`}>
+            Открыть бота
+          </Link>
+        </div>
+      ) : null}
+      <ul className="flex flex-col gap-3">
+        {visible.map((lead) => (
+          <li key={lead.id} className="rounded-3xl bg-surface p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-3xl leading-none">{lead.company}</h2>
+                <p className="mt-2 text-sm text-muted">{labelStamp(lead.createdAt)}</p>
+              </div>
+              <span className={lead.status === "new" ? "text-sm text-accent" : "text-sm text-muted"}>
+                {STATUS_LABEL[lead.status]}
+              </span>
+            </div>
+            <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
+              <Info k="Владелец" v={lead.owner} />
+              <Info k="На встрече" v={lead.contactName} />
+              <div>
+                <dt className="text-muted">Телефон</dt>
+                <dd>
+                  <a className="underline decoration-line underline-offset-4" href={`tel:${lead.phone.replace(/[^\d+]/g, "")}`}>
+                    {lead.phone}
+                  </a>
+                </dd>
+              </div>
+              <Info k="Формат" v={lead.format === "zoom" ? "Zoom" : "Офлайн"} />
+              <Info k="Окно" v={lead.slotLabel} />
+            </dl>
+            {lead.note ? <p className="mt-3 text-sm">{lead.note}</p> : null}
+            <div className="mt-4 flex flex-wrap gap-2">
+              {lead.status !== "confirmed" ? (
+                <Button onClick={() => change(lead.id, "confirmed")}>
+                  <Check className="size-4" />
+                  Подтвердить
+                </Button>
+              ) : null}
+              {lead.status !== "cancelled" ? (
+                <Button tone="quiet" onClick={() => change(lead.id, "cancelled")}>
+                  Отклонить
+                </Button>
+              ) : (
+                <Button tone="quiet" onClick={() => change(lead.id, "new")}>
+                  Вернуть в новые
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Info({ k, v }: { k: string; v: string }) {
+  return (
+    <div>
+      <dt className="text-muted">{k}</dt>
+      <dd>{v}</dd>
+    </div>
+  );
+}
+
+function Label({ text, children }: { text: string; children: ReactNode }) {
+  return (
+    <label className="flex flex-col gap-2 text-sm text-muted">
+      {text}
+      {children}
+    </label>
+  );
+}
+
+function ResetBar() {
+  const reset = useStudio((state) => state.reset);
+  const [arm, setArm] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
+      {arm ? (
+        <>
+          <p className="text-sm text-muted">Сотрутся тексты, окна и заявки этого браузера.</p>
+          <Button
+            tone="accent"
+            onClick={() => {
+              reset();
+              setArm(false);
+            }}
+          >
+            Точно сбросить
+          </Button>
+          <Button tone="ghost" onClick={() => setArm(false)}>
+            Не надо
+          </Button>
+        </>
+      ) : (
+        <Button tone="ghost" onClick={() => setArm(true)}>
+          Сбросить кабинет к черновику
+        </Button>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Vanta Studio",
+      "hasCanvas": false,
+      "bodyTextLen": 682,
+      "bodyTextHash": "a0b50985087fea4122a70b8c935af6bec5aa0452bd3b64767aadcc49f8b4b2b6",
+      "bodyTextPrefix": "КАБИНЕТ СТУДИИ Бот принимает вопросы и заявки, пока вы заняты. 0",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Vanta Studio",
+      "hasCanvas": false,
+      "bodyTextLen": 261,
+      "bodyTextHash": "9d66ad6b5e90f3ce845f5c2ecc44fbf1a1a62e0459e7b4444e7b8ab0976ed771",
+      "bodyTextPrefix": "Vanta Studio бот на связи Заново Админка Здравствуйте. Это Vanta",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json",
+  "divergesFromBaseline": false,
+  "baselineReasons": []
+}

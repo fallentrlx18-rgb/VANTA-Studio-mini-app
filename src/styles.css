@@ -1,0 +1,115 @@
+@import "tailwindcss";
+@import "@fontsource/manrope/400.css";
+@import "@fontsource/manrope/500.css";
+@import "@fontsource/manrope/600.css";
+@import "@fontsource/manrope/700.css";
+@import "@fontsource/cormorant-garamond/500.css";
+@import "@fontsource/cormorant-garamond/600.css";
+
+@theme {
+  --color-canvas: #090909;
+  --color-surface: #141413;
+  --color-raised: #1e1e1c;
+  --color-ink: #f4f0e6;
+  --color-muted: #a8a296;
+  --color-line: #2a2926;
+  --color-accent: #dff25a;
+  --color-accent-ink: #14140c;
+  --font-sans: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Cormorant Garamond", ui-serif, Georgia, serif;
+  --shadow-ring: 0 0 0 1px rgb(244 240 230 / 8%);
+  --shadow-focus: 0 0 0 1px #dff25a;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--color-canvas);
+  }
+
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background: var(--color-accent);
+    color: var(--color-accent-ink);
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+}
+
+@layer components {
+  .field {
+    width: 100%;
+    border-radius: 0.75rem;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-ring);
+    outline: none;
+    font: inherit;
+  }
+
+  .field::placeholder {
+    color: var(--color-muted);
+  }
+
+  .field:focus {
+    box-shadow: var(--shadow-focus);
+  }
+
+  .field-line {
+    height: 2.75rem;
+    padding-inline: 0.75rem;
+  }
+
+  .field-area {
+    min-height: 9rem;
+    padding: 0.75rem;
+    resize: vertical;
+  }
+
+  .client-frame {
+    display: flex;
+    min-height: 100dvh;
+    flex-direction: column;
+    background: var(--color-canvas);
+    color: var(--color-ink);
+  }
+}
+
+@media (min-width: 64rem) {
+  .client-frame {
+    display: grid;
+    height: 100dvh;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) 32rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
