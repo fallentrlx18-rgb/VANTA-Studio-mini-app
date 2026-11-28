@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { Mark } from "@/components/mark";
@@ -24,8 +24,54 @@ const TABS: { id: Tab; label: string }[] = [
 
 export function AdminApp() {
   const ready = useStudioReady();
+  const [authenticated, setAuthenticated] = useState(false);
+  const [checked, setChecked] = useState(false);
+  useEffect(() => {
+    fetch("/api/admin-session").then((response) => response.json())
+      .then((data: { authenticated?: boolean }) => setAuthenticated(Boolean(data.authenticated)))
+      .catch(() => setAuthenticated(false)).finally(() => setChecked(true));
+  }, []);
+  if (!checked) return <AdminBoot />;
+  if (!authenticated) return <AdminLogin onSuccess={() => setAuthenticated(true)} />;
   if (!ready) return <AdminBoot />;
   return <AdminLive />;
+}
+
+function AdminLogin({ onSuccess }: { onSuccess: () => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/admin-session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Не удалось войти");
+      onSuccess();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Ошибка входа");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <main className="grid min-h-dvh place-items-center bg-canvas px-5 text-ink">
+      <form onSubmit={submit} className="w-full max-w-sm rounded-3xl border border-line bg-surface p-6">
+        <p className="text-xs font-medium tracking-widest text-muted">VANTA STUDIO</p>
+        <h1 className="mt-3 font-display text-4xl leading-none">Вход в кабинет</h1>
+        <label className="mt-6 block text-sm text-muted" htmlFor="admin-password">Пароль администратора</label>
+        <input id="admin-password" className="field field-line mt-2" type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} required />
+        {error && <p role="alert" className="mt-3 text-sm text-red-400">{error}</p>}
+        <Button className="mt-5 w-full" type="submit" disabled={busy}>{busy ? "Проверяем…" : "Войти"}</Button>
+      </form>
+    </main>
+  );
 }
 
 function AdminBoot() {
