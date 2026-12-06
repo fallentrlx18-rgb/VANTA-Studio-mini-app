@@ -11,6 +11,9 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as ApiAdminSessionRouteImport } from './routes/api.admin-session'
+import { Route as ApiStudioLeadsRouteImport } from './routes/api.studio-leads'
+import { Route as ApiStudioStateRouteImport } from './routes/api.studio-state'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +25,74 @@ const AdminRoute = AdminRouteImport.update({
   path: '/admin',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAdminSessionRoute = ApiAdminSessionRouteImport.update({
+  id: '/api/admin-session',
+  path: '/api/admin-session',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudioLeadsRoute = ApiStudioLeadsRouteImport.update({
+  id: '/api/studio-leads',
+  path: '/api/studio-leads',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiStudioStateRoute = ApiStudioStateRouteImport.update({
+  id: '/api/studio-state',
+  path: '/api/studio-state',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-session': typeof ApiAdminSessionRoute
+  '/api/studio-leads': typeof ApiStudioLeadsRoute
+  '/api/studio-state': typeof ApiStudioStateRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-session': typeof ApiAdminSessionRoute
+  '/api/studio-leads': typeof ApiStudioLeadsRoute
+  '/api/studio-state': typeof ApiStudioStateRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-session': typeof ApiAdminSessionRoute
+  '/api/studio-leads': typeof ApiStudioLeadsRoute
+  '/api/studio-state': typeof ApiStudioStateRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/admin'
+  fullPaths:
+    | '/'
+    | '/admin'
+    | '/api/admin-session'
+    | '/api/studio-leads'
+    | '/api/studio-state'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/admin'
-  id: '__root__' | '/' | '/admin'
+  to:
+    | '/'
+    | '/admin'
+    | '/api/admin-session'
+    | '/api/studio-leads'
+    | '/api/studio-state'
+  id:
+    | '__root__'
+    | '/'
+    | '/admin'
+    | '/api/admin-session'
+    | '/api/studio-leads'
+    | '/api/studio-state'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  ApiAdminSessionRoute: typeof ApiAdminSessionRoute
+  ApiStudioLeadsRoute: typeof ApiStudioLeadsRoute
+  ApiStudioStateRoute: typeof ApiStudioStateRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +111,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/admin-session': {
+      id: '/api/admin-session'
+      path: '/api/admin-session'
+      fullPath: '/api/admin-session'
+      preLoaderRoute: typeof ApiAdminSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/studio-leads': {
+      id: '/api/studio-leads'
+      path: '/api/studio-leads'
+      fullPath: '/api/studio-leads'
+      preLoaderRoute: typeof ApiStudioLeadsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/studio-state': {
+      id: '/api/studio-state'
+      path: '/api/studio-state'
+      fullPath: '/api/studio-state'
+      preLoaderRoute: typeof ApiStudioStateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  ApiAdminSessionRoute: ApiAdminSessionRoute,
+  ApiStudioLeadsRoute: ApiStudioLeadsRoute,
+  ApiStudioStateRoute: ApiStudioStateRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
@@ -84,3 +154,4 @@ declare module '@tanstack/react-start' {
     router: Awaited<ReturnType<typeof getRouter>>
   }
 }
+

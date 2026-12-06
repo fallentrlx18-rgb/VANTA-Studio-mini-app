@@ -87,6 +87,31 @@ function AdminBoot() {
 function AdminLive() {
   const [tab, setTab] = useState<Tab>("leads");
   const newCount = useStudio((state) => state.leads.filter((lead) => lead.status === "new").length);
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let unsubscribe: (() => void) | undefined;
+    void fetch("/api/studio-leads").then(async (response) => {
+      if (!response.ok) throw new Error("Не удалось загрузить заявки из базы");
+      const data = await response.json() as { leads: import("@/lib/studio-store").Lead[] };
+      if (active) useStudio.setState({ leads: data.leads });
+      unsubscribe = useStudio.subscribe((state) => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          void fetch("/api/studio-state", {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ profile: state.profile, faqs: state.faqs, slots: state.slots }),
+          });
+        }, 350);
+      });
+    }).catch((error) => console.error("[admin] shared data unavailable", error));
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+      unsubscribe?.();
+    };
+  }, []);
   return (
     <main className="min-h-dvh bg-canvas text-ink">
       <header className="flex h-16 items-center justify-between gap-3 border-b border-line px-4">
@@ -391,9 +416,21 @@ function LeadsPanel() {
     }
   }
 
-  function change(id: string, status: LeadStatus) {
-    const result = setStatus(id, status);
-    setError(result.ok ? "" : result.reason);
+  async function change(id: string, status: LeadStatus) {
+    setError("");
+    try {
+      const response = await fetch("/api/studio-leads", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id, status }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Не удалось обновить заявку");
+      const updateStatus = useStudio.getState().setStatus(id, status);
+      if (!updateStatus.ok) throw new Error(updateStatus.reason);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Не удалось обновить заявку");
+    }
   }
 
   return (
@@ -531,3 +568,4 @@ function ResetBar() {
     </div>
   );
 }
+

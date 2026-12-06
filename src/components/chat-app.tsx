@@ -417,7 +417,6 @@ function IntakeForm({
   slotId: string;
   onAccepted: (lead: Lead) => void;
 }) {
-  const book = useStudio((state) => state.book);
   const sent = useRef(false);
   const [company, setCompany] = useState("");
   const [owner, setOwner] = useState("");
@@ -425,26 +424,40 @@ function IntakeForm({
   const [phone, setPhone] = useState("");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    if (sent.current) return;
+    if (sent.current || saving) return;
     if (company.trim().length < 2) return setError("Укажите компанию.");
     if (owner.trim().length < 2) return setError("Кто владелец или руководитель?");
     if (contactName.trim().length < 2) return setError("С кем будет разговор?");
     if (phoneDigits(phone).length < 10) return setError("Нужен номер: хотя бы 10 цифр.");
-    const result = book({
-      company: company.trim(),
-      owner: owner.trim(),
-      contactName: contactName.trim(),
-      phone: phone.trim(),
-      note: note.trim(),
-      format,
-      slotId,
-    });
-    if (!result.ok) return setError(result.reason);
-    sent.current = true;
-    onAccepted(result.lead);
+    setSaving(true);
+    setError("");
+    try {
+      const response = await fetch("/api/studio-leads", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          company: company.trim(), owner: owner.trim(), contactName: contactName.trim(),
+          phone: phone.trim(), note: note.trim(), format, slotId,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Не удалось отправить заявку");
+      const lead = result.lead as Lead;
+      useStudio.setState((state) => ({
+        leads: [lead, ...state.leads.filter((item) => item.id !== lead.id)],
+        slots: state.slots.map((slot) => slot.id === lead.slotId ? { ...slot, leadId: lead.id } : slot),
+      }));
+      sent.current = true;
+      onAccepted(lead);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Не удалось сохранить заявку. Попробуйте ещё раз.");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -469,7 +482,7 @@ function IntakeForm({
         />
       </label>
       {error ? <p className="text-sm text-accent">{error}</p> : null}
-      <Button type="submit" tone="accent">
+      <Button type="submit" tone="accent" disabled={saving}>
         Отправить анкету
       </Button>
     </form>
@@ -536,3 +549,4 @@ function matchFaq(text: string, faqs: Faq[]): Faq | null {
   if (!best || bestScore < 0.34) return null;
   return best;
 }
+

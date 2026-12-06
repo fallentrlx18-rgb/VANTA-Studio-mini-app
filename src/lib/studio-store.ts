@@ -199,7 +199,16 @@ export const useStudio = create<StudioState>()(
         });
         return { ok: true };
       },
-      reset: () => set(fresh()),
+      reset: () => {
+        const defaults = fresh();
+        const current = get();
+        const bookedSlots = current.slots.filter((slot) => slot.leadId);
+        set({
+          ...defaults,
+          slots: [...defaults.slots, ...bookedSlots.filter((slot) => !defaults.slots.some((item) => item.id === slot.id))],
+          leads: current.leads,
+        });
+      },
     }),
     {
       name: "vanta-studio-v1",
@@ -237,14 +246,22 @@ export function useStudioReady(): boolean {
       if (event.key === "vanta-studio-v1") void useStudio.persist.rehydrate();
     };
     window.addEventListener("storage", onStorage);
-    try {
-      const pending = useStudio.persist.rehydrate();
-      if (pending && typeof (pending as Promise<unknown>).then === "function") {
-        void (pending as Promise<unknown>).then(finish, finish);
-      } else finish();
-    } catch {
-      finish();
-    }
+    void (async () => {
+      try {
+        await useStudio.persist.rehydrate();
+        const response = await fetch("/api/studio-state");
+        if (response.ok) {
+          const remote = await response.json() as Partial<Persisted>;
+          if (remote.profile && Array.isArray(remote.faqs) && Array.isArray(remote.slots)) {
+            useStudio.setState({ profile: remote.profile, faqs: remote.faqs, slots: remote.slots });
+          }
+        }
+      } catch {
+        // Keep the browser draft available if the shared database is temporarily unreachable.
+      } finally {
+        finish();
+      }
+    })();
     return () => {
       live = false;
       window.removeEventListener("storage", onStorage);
@@ -271,3 +288,4 @@ export function leadsPlain(leads: Lead[]): string {
     )
     .join("\n\n");
 }
+
