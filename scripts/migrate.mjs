@@ -18,7 +18,9 @@ import { dirname, join } from "node:path";
 import pg from "pg";
 import { pendingMigrations } from "./migration-plan.mjs";
 
-const databaseUrl = process.env.DATABASE_URL;
+// Use Neon's direct endpoint for schema changes. Keep DATABASE_URL pooled for
+// application traffic; fall back to it for platforms with only one URL.
+const databaseUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
 if (!databaseUrl) {
   console.log(
     "[migrate] DATABASE_URL not set — skipping (the PGLite fallback migrates itself).",
@@ -88,3 +90,4 @@ main().catch((err) => {
   }
   process.exit(1);
 });
+
