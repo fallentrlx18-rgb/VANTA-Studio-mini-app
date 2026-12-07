@@ -16,4 +16,5 @@ services:
         sync: false
       - key: DATABASE_URL_UNPOOLED
         sync: false
-
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
