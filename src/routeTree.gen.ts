@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminRouteImport } from './routes/admin'
+import { Route as ApiAdminLoginsRouteImport } from './routes/api.admin-logins'
 import { Route as ApiAdminSessionRouteImport } from './routes/api.admin-session'
 import { Route as ApiStudioLeadsRouteImport } from './routes/api.studio-leads'
 import { Route as ApiStudioStateRouteImport } from './routes/api.studio-state'
@@ -23,6 +24,11 @@ const IndexRoute = IndexRouteImport.update({
 const AdminRoute = AdminRouteImport.update({
   id: '/admin',
   path: '/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAdminLoginsRoute = ApiAdminLoginsRouteImport.update({
+  id: '/api/admin-logins',
+  path: '/api/admin-logins',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAdminSessionRoute = ApiAdminSessionRouteImport.update({
@@ -44,6 +50,7 @@ const ApiStudioStateRoute = ApiStudioStateRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-logins': typeof ApiAdminLoginsRoute
   '/api/admin-session': typeof ApiAdminSessionRoute
   '/api/studio-leads': typeof ApiStudioLeadsRoute
   '/api/studio-state': typeof ApiStudioStateRoute
@@ -51,6 +58,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-logins': typeof ApiAdminLoginsRoute
   '/api/admin-session': typeof ApiAdminSessionRoute
   '/api/studio-leads': typeof ApiStudioLeadsRoute
   '/api/studio-state': typeof ApiStudioStateRoute
@@ -59,6 +67,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/admin': typeof AdminRoute
+  '/api/admin-logins': typeof ApiAdminLoginsRoute
   '/api/admin-session': typeof ApiAdminSessionRoute
   '/api/studio-leads': typeof ApiStudioLeadsRoute
   '/api/studio-state': typeof ApiStudioStateRoute
@@ -68,6 +77,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/admin'
+    | '/api/admin-logins'
     | '/api/admin-session'
     | '/api/studio-leads'
     | '/api/studio-state'
@@ -75,6 +85,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/admin'
+    | '/api/admin-logins'
     | '/api/admin-session'
     | '/api/studio-leads'
     | '/api/studio-state'
@@ -82,6 +93,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/admin'
+    | '/api/admin-logins'
     | '/api/admin-session'
     | '/api/studio-leads'
     | '/api/studio-state'
@@ -90,6 +102,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AdminRoute: typeof AdminRoute
+  ApiAdminLoginsRoute: typeof ApiAdminLoginsRoute
   ApiAdminSessionRoute: typeof ApiAdminSessionRoute
   ApiStudioLeadsRoute: typeof ApiStudioLeadsRoute
   ApiStudioStateRoute: typeof ApiStudioStateRoute
@@ -109,6 +122,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/admin-logins': {
+      id: '/api/admin-logins'
+      path: '/api/admin-logins'
+      fullPath: '/api/admin-logins'
+      preLoaderRoute: typeof ApiAdminLoginsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/admin-session': {
@@ -138,6 +158,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AdminRoute: AdminRoute,
+  ApiAdminLoginsRoute: ApiAdminLoginsRoute,
   ApiAdminSessionRoute: ApiAdminSessionRoute,
   ApiStudioLeadsRoute: ApiStudioLeadsRoute,
   ApiStudioStateRoute: ApiStudioStateRoute,
@@ -154,4 +175,3 @@ declare module '@tanstack/react-start' {
     router: Awaited<ReturnType<typeof getRouter>>
   }
 }
-
