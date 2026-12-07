@@ -10,16 +10,19 @@ import {
   useStudio,
   useStudioReady,
   type LeadStatus,
+  type LeadFormFieldType,
   type MeetFormat,
 } from "@/lib/studio-store";
 
-type Tab = "studio" | "bot" | "slots" | "leads";
+type Tab = "studio" | "bot" | "slots" | "form" | "leads" | "logins";
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "studio", label: "Студия" },
   { id: "bot", label: "Бот" },
   { id: "slots", label: "Время" },
+  { id: "form", label: "Анкета" },
   { id: "leads", label: "Заявки" },
+  { id: "logins", label: "Входы" },
 ];
 
 export function AdminApp() {
@@ -86,6 +89,7 @@ function AdminBoot() {
 
 function AdminLive() {
   const [tab, setTab] = useState<Tab>("leads");
+  const [saveStatus, setSaveStatus] = useState("Загружаем данные…");
   const newCount = useStudio((state) => state.leads.filter((lead) => lead.status === "new").length);
   useEffect(() => {
     let active = true;
@@ -95,14 +99,17 @@ function AdminLive() {
       if (!response.ok) throw new Error("Не удалось загрузить заявки из базы");
       const data = await response.json() as { leads: import("@/lib/studio-store").Lead[] };
       if (active) useStudio.setState({ leads: data.leads });
+      if (active) setSaveStatus("Данные загружены");
       unsubscribe = useStudio.subscribe((state) => {
         if (timer) clearTimeout(timer);
+        setSaveStatus("Сохраняем…");
         timer = setTimeout(() => {
           void fetch("/api/studio-state", {
             method: "PUT",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ profile: state.profile, faqs: state.faqs, slots: state.slots }),
-          });
+            body: JSON.stringify({ profile: state.profile, faqs: state.faqs, slots: state.slots, formFields: state.formFields }),
+          }).then((response) => { if (!response.ok) throw new Error(); setSaveStatus("Все изменения сохранены"); })
+            .catch(() => setSaveStatus("Не удалось сохранить. Проверьте соединение и обновите страницу."));
         }, 350);
       });
     }).catch((error) => console.error("[admin] shared data unavailable", error));
@@ -131,11 +138,11 @@ function AdminLive() {
           <p className="text-xs font-medium tracking-widest text-muted">VANTA STUDIO</p>
           <h1 className="mt-2 font-display text-4xl leading-none">Настройка бота</h1>
           <p className="mt-3 max-w-2xl text-sm text-muted">
-            Тестовый контур. Заявки и тексты хранятся в этом браузере. Живого Telegram ещё нет — сначала
-            прогоните сценарий глазами клиента, потом подключим бота.
+            Заявки, настройки анкеты, расписание и тексты сохраняются в общей базе данных.
           </p>
         </div>
         <Stats />
+        <p aria-live="polite" className="text-xs text-muted">{saveStatus}</p>
         <div className="flex flex-wrap gap-2" role="tablist">
           {TABS.map((item) => (
             <button
@@ -163,7 +170,8 @@ function AdminLive() {
         <div className={tab === "leads" ? "block" : "hidden"}>
           <LeadsPanel />
         </div>
-        <ResetBar />
+        <div className={tab === "form" ? "block" : "hidden"}><FormBuilder /></div>
+        <div className={tab === "logins" ? "block" : "hidden"}><LoginJournal /></div>
       </div>
     </main>
   );
@@ -216,13 +224,7 @@ function StudioPanel() {
         <Label text="Город">
           <input className="field field-line" value={profile.city} onChange={(event) => updateProfile({ city: event.target.value })} />
         </Label>
-        <Label text="Длительность встречи">
-          <input
-            className="field field-line"
-            value={profile.duration}
-            onChange={(event) => updateProfile({ duration: event.target.value })}
-          />
-        </Label>
+        <p className="text-sm text-muted md:col-span-2">Каждый час с 09:00 до 20:00 · встреча 40 минут · 20 минут на подготовку.</p>
         <div className="md:col-span-2">
           <Label text="Адрес для офлайна">
             <input
@@ -331,6 +333,7 @@ function SlotsPanel() {
     if (zoom) formats.push("zoom");
     if (offline) formats.push("offline");
     if (!date || !time) return setError("Нужны дата и время.");
+    if (!/^(0[9]|1\d|20):00$/.test(time)) return setError("Начало встречи доступно каждый час с 09:00 до 20:00.");
     if (formats.length === 0) return setError("Отметьте Zoom, офлайн или оба.");
     addSlot(date, time, formats);
     setError("");
@@ -348,7 +351,7 @@ function SlotsPanel() {
             <input type="date" className="field field-line" value={date} onChange={(event) => setDate(event.target.value)} />
           </Label>
           <Label text="Время">
-            <input type="time" className="field field-line" value={time} onChange={(event) => setTime(event.target.value)} />
+            <input type="time" step={3600} min="09:00" max="20:00" className="field field-line" value={time} onChange={(event) => setTime(event.target.value)} />
           </Label>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -497,6 +500,7 @@ function LeadsPanel() {
               <Info k="Окно" v={lead.slotLabel} />
             </dl>
             {lead.note ? <p className="mt-3 text-sm">{lead.note}</p> : null}
+            {lead.answers?.length ? <dl className="mt-3 grid gap-3 rounded-2xl bg-canvas p-3 text-sm">{lead.answers.map((answer) => <Info key={answer.fieldId} k={answer.label} v={Array.isArray(answer.value) ? answer.value.join(", ") : answer.value} />)}</dl> : null}
             <div className="mt-4 flex flex-wrap gap-2">
               {lead.status !== "confirmed" ? (
                 <Button onClick={() => change(lead.id, "confirmed")}>
@@ -521,6 +525,32 @@ function LeadsPanel() {
   );
 }
 
+function FormBuilder() {
+  const fields = useStudio((state) => state.formFields);
+  const add = useStudio((state) => state.addFormField);
+  const update = useStudio((state) => state.updateFormField);
+  const remove = useStudio((state) => state.removeFormField);
+  return <section className="flex flex-col gap-4 rounded-3xl bg-surface p-4">
+    <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-display text-3xl">Поля заявки</h2><p className="mt-2 text-sm text-muted">Изменения сохраняются автоматически. Ответы сохраняются внутри отправленной заявки, даже если вопрос удалить.</p></div><Button tone="quiet" onClick={add}><Plus className="size-4" />Добавить поле</Button></div>
+    {fields.map((field) => <div key={field.id} className="grid gap-3 rounded-2xl bg-canvas p-3 md:grid-cols-2">
+      <Label text="Вопрос"><input className="field field-line" value={field.label} maxLength={120} onChange={(e) => update(field.id, { label: e.target.value })} /></Label>
+      <Label text="Тип ответа"><select className="field field-line" value={field.type} onChange={(e) => update(field.id, { type: e.target.value as LeadFormFieldType })}><option value="text">Короткий текст</option><option value="textarea">Развёрнутый ответ</option><option value="select">Выбор одного варианта</option><option value="multiselect">Выбор нескольких вариантов</option></select></Label>
+      {(field.type === "select" || field.type === "multiselect") && <div className="md:col-span-2"><Label text="Варианты (каждый с новой строки)"><textarea className="field field-area min-h-20" value={field.options.join("\n")} onChange={(e) => update(field.id, { options: e.target.value.split("\n").map((v) => v.trim()).filter(Boolean).slice(0, 30) })} /></Label></div>}
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={field.required} onChange={(e) => update(field.id, { required: e.target.checked })} />Обязательное поле</label>
+      <Button tone="ghost" className="justify-self-end" onClick={() => remove(field.id)}><Trash2 className="size-4" />Удалить поле</Button>
+    </div>)}
+    {fields.length === 0 && <p className="text-sm text-muted">Поля не добавлены. Добавьте хотя бы одно, чтобы клиент описал проект.</p>}
+  </section>;
+}
+
+type LoginEvent = { id: number; occurred_at: string; success: boolean; user_agent: string };
+function LoginJournal() {
+  const [events, setEvents] = useState<LoginEvent[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => { fetch("/api/admin-logins").then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error ?? "Не удалось загрузить журнал"); setEvents(data.events); }).catch((cause) => setError(cause instanceof Error ? cause.message : "Не удалось загрузить журнал")); }, []);
+  return <section className="rounded-3xl bg-surface p-4"><h2 className="font-display text-3xl">Последние входы</h2><p className="mt-2 text-sm text-muted">До 500 событий. IP адреса не записываются и не показываются.</p>{error && <p className="mt-3 text-sm text-accent">{error}</p>}<ul className="mt-4">{events.map((event) => <li key={event.id} className="border-b border-line py-3"><p>{event.success ? "Успешный вход" : "Неудачный вход"} · {new Date(event.occurred_at).toLocaleString("ru-RU")}</p><p className="mt-1 break-all text-xs text-muted">{event.user_agent || "Устройство не определено"}</p></li>)}</ul>{!error && events.length === 0 && <p className="mt-3 text-sm text-muted">Записей пока нет.</p>}</section>;
+}
+
 function Info({ k, v }: { k: string; v: string }) {
   return (
     <div>
@@ -536,36 +566,6 @@ function Label({ text, children }: { text: string; children: ReactNode }) {
       {text}
       {children}
     </label>
-  );
-}
-
-function ResetBar() {
-  const reset = useStudio((state) => state.reset);
-  const [arm, setArm] = useState(false);
-  return (
-    <div className="flex flex-wrap items-center gap-3 border-t border-line pt-4">
-      {arm ? (
-        <>
-          <p className="text-sm text-muted">Сотрутся тексты, окна и заявки этого браузера.</p>
-          <Button
-            tone="accent"
-            onClick={() => {
-              reset();
-              setArm(false);
-            }}
-          >
-            Точно сбросить
-          </Button>
-          <Button tone="ghost" onClick={() => setArm(false)}>
-            Не надо
-          </Button>
-        </>
-      ) : (
-        <Button tone="ghost" onClick={() => setArm(true)}>
-          Сбросить кабинет к черновику
-        </Button>
-      )}
-    </div>
   );
 }
 
