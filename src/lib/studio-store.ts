@@ -50,6 +50,8 @@ export type Lead = {
   slotLabel: string;
   status: LeadStatus;
   answers: LeadAnswer[];
+  telegramNotified?: boolean;
+  telegramNotificationError?: string;
 };
 
 export type DraftLead = {
