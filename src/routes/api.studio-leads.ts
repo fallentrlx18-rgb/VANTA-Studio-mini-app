@@ -3,12 +3,14 @@ import { randomUUID } from "node:crypto";
 import { getSql } from "@/lib/db";
 import { labelSlot, phoneDigits } from "@/lib/dates";
 import { isAdminRequest } from "@/lib/admin-session.server";
+import { sendConfirmationMessage, telegramUserIdFromInitData } from "@/lib/telegram.server";
 
 type LeadRow = {
   id: string; created_at: Date | string; company: string; owner: string;
   contact_name: string; phone: string; note: string; format: "zoom" | "offline";
   slot_id: string; slot_label: string; status: "new" | "confirmed" | "cancelled";
   answers: Array<{ fieldId: string; label: string; type: string; value: string | string[] }>;
+  telegram_user_id: string | null; telegram_notified_at: Date | string | null; telegram_notification_error: string | null;
 };
 
 function requireDatabase() {
@@ -31,6 +33,8 @@ function serialize(row: LeadRow) {
     slotLabel: row.slot_label,
     status: row.status,
     answers: row.answers ?? [],
+    telegramNotified: Boolean(row.telegram_notified_at),
+    telegramNotificationError: row.telegram_notification_error ?? "",
   };
 }
 
@@ -65,6 +69,9 @@ export const Route = createFileRoute("/api/studio-leads")({
             return Response.json({ error: "Проверьте заполнение анкеты" }, { status: 400 });
           }
           const sql = await getSql();
+          const botToken = process.env.TELEGRAM_BOT_TOKEN;
+          const telegramInitData = typeof input.telegramInitData === "string" ? input.telegramInitData : "";
+          const telegramUserId = botToken ? telegramUserIdFromInitData(telegramInitData, botToken) : null;
           const stateRows = await sql<{ slots: Array<Record<string, unknown>>; form_fields: Array<Record<string, unknown>> }>`select slots, form_fields from vanta_studio_state where id = true`;
           const fields = stateRows[0]?.form_fields ?? [];
           const inputAnswers = input.answers;
@@ -111,9 +118,9 @@ export const Route = createFileRoute("/api/studio-leads")({
               returning id
             ), created as (
               insert into vanta_studio_leads
-                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status, answers)
+                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status, answers, telegram_user_id)
               select ${id}, ${company}, ${owner}, ${contactName}, ${phone}, ${note}, ${format},
-                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new', ${JSON.stringify(answers)}::jsonb
+                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new', ${JSON.stringify(answers)}::jsonb, ${telegramUserId}
               from claimed returning *
             ) select * from created
           `;
@@ -128,11 +135,14 @@ export const Route = createFileRoute("/api/studio-leads")({
         if (!isAdminRequest(request)) return Response.json({ error: "Unauthorized" }, { status: 401 });
         try {
           requireDatabase();
-          const input = await request.json() as { id?: unknown; status?: unknown };
+          const input = await request.json() as { id?: unknown; status?: unknown; retryNotification?: unknown };
           if (typeof input.id !== "string" || !["new", "confirmed", "cancelled"].includes(String(input.status))) {
             return Response.json({ error: "Некорректное обновление заявки" }, { status: 400 });
           }
           const sql = await getSql();
+          const priorRows = await sql<LeadRow>`select * from vanta_studio_leads where id = ${input.id}`;
+          const prior = priorRows[0];
+          if (!prior) return Response.json({ error: "Заявка не найдена" }, { status: 404 });
           const rows = await sql<LeadRow>`update vanta_studio_leads set status = ${input.status}
             where id = ${input.id} returning *`;
           if (!rows[0]) return Response.json({ error: "Заявка не найдена" }, { status: 404 });
@@ -150,7 +160,29 @@ export const Route = createFileRoute("/api/studio-leads")({
               where slot->>'id' = $1 and (slot->>'leadId' is null or slot->>'leadId' = $2)
             )`, [rows[0].slot_id, rows[0].id]);
           }
-          return Response.json({ lead: serialize(rows[0]) });
+          let notificationSent = false;
+          let notificationError = "";
+          const shouldNotify = input.status === "confirmed" && !prior.telegram_notified_at &&
+            (prior.status !== "confirmed" || input.retryNotification === true);
+          if (shouldNotify) {
+            const botToken = process.env.TELEGRAM_BOT_TOKEN;
+            if (!botToken) {
+              notificationError = "На Render не задан TELEGRAM_BOT_TOKEN.";
+            } else if (!prior.telegram_user_id) {
+              notificationError = "Не найден Telegram ID клиента. Клиент должен открыть мини-приложение внутри бота.";
+            } else {
+              const text = `Ваша заявка в Vanta Studio подтверждена.\n\nВстреча: ${prior.slot_label}\nФормат: ${prior.format === "zoom" ? "Zoom" : "офлайн"}.`;
+              const sent = await sendConfirmationMessage(botToken, prior.telegram_user_id, text);
+              notificationSent = sent.ok;
+              if (!sent.ok) notificationError = sent.error;
+            }
+            const savedRows = await sql<LeadRow>`update vanta_studio_leads set
+              telegram_notified_at = case when ${notificationSent} then now() else telegram_notified_at end,
+              telegram_notification_error = ${notificationSent ? null : notificationError}
+              where id = ${input.id} returning *`;
+            return Response.json({ lead: serialize(savedRows[0]), notificationSent, notificationError });
+          }
+          return Response.json({ lead: serialize(rows[0]), notificationSent: Boolean(rows[0].telegram_notified_at), notificationError: rows[0].telegram_notification_error ?? "" });
         } catch (error) {
           console.error("[studio-leads] status update failed", error);
           return Response.json({ error: "Не удалось обновить заявку" }, { status: 503 });
