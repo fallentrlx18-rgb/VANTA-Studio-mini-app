@@ -10,6 +10,7 @@ import {
   type Faq,
   type Lead,
   type MeetFormat,
+  type LeadAnswer,
   type Slot,
 } from "@/lib/studio-store";
 
@@ -431,6 +432,8 @@ function IntakeForm({
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const formFields = useStudio((state) => state.formFields);
+  const [customValues, setCustomValues] = useState<Record<string, string | string[]>>({});
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -439,6 +442,11 @@ function IntakeForm({
     if (owner.trim().length < 2) return setError("Кто владелец или руководитель?");
     if (contactName.trim().length < 2) return setError("С кем будет разговор?");
     if (phoneDigits(phone).length < 10) return setError("Нужен номер: хотя бы 10 цифр.");
+    for (const field of formFields) {
+      const value = customValues[field.id];
+      if (field.required && (!value || (Array.isArray(value) ? value.length === 0 : !value.trim()))) return setError(`Заполните поле «${field.label}».`);
+    }
+    const answers: LeadAnswer[] = formFields.map((field) => ({ fieldId: field.id, label: field.label, type: field.type, value: customValues[field.id] ?? "" }));
     setSaving(true);
     setError("");
     try {
@@ -447,7 +455,7 @@ function IntakeForm({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           company: company.trim(), owner: owner.trim(), contactName: contactName.trim(),
-          phone: phone.trim(), note: note.trim(), format, slotId,
+          phone: phone.trim(), note: note.trim(), format, slotId, answers,
         }),
       });
       const result = await response.json();
@@ -478,6 +486,12 @@ function IntakeForm({
         autoComplete="name"
       />
       <Field label="Телефон" value={phone} onChange={setPhone} placeholder="+7 …" autoComplete="tel" inputMode="tel" />
+      {formFields.map((field) => <label key={field.id} className="flex flex-col gap-2 text-sm text-muted">{field.label}{field.required ? " *" : ""}
+        {field.type === "select" ? <select className="field field-line" value={typeof customValues[field.id] === "string" ? customValues[field.id] as string : ""} onChange={(e) => setCustomValues((values) => ({ ...values, [field.id]: e.target.value }))}><option value="">Выберите</option>{field.options.map((option) => <option key={option} value={option}>{option}</option>)}</select>
+          : field.type === "multiselect" ? <select multiple className="field field-area min-h-24" value={Array.isArray(customValues[field.id]) ? customValues[field.id] as string[] : []} onChange={(e) => setCustomValues((values) => ({ ...values, [field.id]: Array.from(e.target.selectedOptions, (option) => option.value) }))}>{field.options.map((option) => <option key={option} value={option}>{option}</option>)}</select>
+            : field.type === "textarea" ? <textarea className="field field-area min-h-20" maxLength={4000} value={typeof customValues[field.id] === "string" ? customValues[field.id] as string : ""} onChange={(e) => setCustomValues((values) => ({ ...values, [field.id]: e.target.value }))} />
+              : <input className="field field-line" maxLength={1000} value={typeof customValues[field.id] === "string" ? customValues[field.id] as string : ""} onChange={(e) => setCustomValues((values) => ({ ...values, [field.id]: e.target.value }))} />}
+      </label>)}
       <label className="flex flex-col gap-2 text-sm text-muted">
         Комментарий
         <textarea
@@ -604,4 +618,3 @@ function faqFeatures(text: string) {
   }
   return [...features];
 }
-
