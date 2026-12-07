@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { MapPin, RotateCcw, Send, Video } from "lucide-react";
+import { MapPin, Send, Video } from "lucide-react";
 import { AdminLink, ClientFrame, TopBar } from "@/components/client-frame";
 import { Button } from "@/components/ui/button";
 import { WELCOME } from "@/lib/content";
@@ -25,6 +25,23 @@ type ChatMsg = {
   live: boolean;
   done?: boolean;
 };
+
+type TelegramWindow = Window & {
+  Telegram?: {
+    WebApp?: {
+      HapticFeedback?: { impactOccurred?: (style: "light") => void };
+    };
+  };
+};
+
+function chatHaptic() {
+  if (typeof window === "undefined") return;
+  try {
+    (window as TelegramWindow).Telegram?.WebApp?.HapticFeedback?.impactOccurred?.("light");
+  } catch {
+    // Haptics are an optional enhancement; the web app must work without them.
+  }
+}
 
 function welcomeMsg(text: string): ChatMsg {
   return { id: "welcome", role: "bot", text, kind: "none", live: false };
@@ -61,6 +78,7 @@ function ChatLive() {
   }
 
   function append(...next: ChatMsg[]) {
+    chatHaptic();
     setMessages((prev) => [...prev.map((msg) => (msg.live ? { ...msg, live: false } : msg)), ...next]);
   }
 
@@ -70,12 +88,6 @@ function ChatLive() {
 
   function botMsg(text: string, kind: Kind = "none", extra?: Partial<ChatMsg>): ChatMsg {
     return { id: nextId(), role: "bot", text, kind, live: kind !== "none", ...extra };
-  }
-
-  function restart() {
-    setMessages([
-      { ...welcomeMsg(useStudio.getState().profile.welcome), id: nextId() },
-    ]);
   }
 
   function openAbout(text = "О студии") {
@@ -129,6 +141,7 @@ function ChatLive() {
   }
 
   function onAccepted(lead: Lead) {
+    chatHaptic();
     const profile = useStudio.getState().profile;
     const where =
       lead.format === "zoom"
@@ -182,15 +195,7 @@ function ChatLive() {
     <ClientFrame>
       <TopBar
         title={name.trim() || "Vanta Studio"}
-        action={
-          <div className="flex items-center gap-2">
-            <Button tone="ghost" onClick={restart} className="px-3">
-              <RotateCcw className="size-4" />
-              Заново
-            </Button>
-            <AdminLink />
-          </div>
-        }
+        action={<AdminLink />}
       />
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-4 py-4" aria-live="polite">
         {messages.map((msg) => (
@@ -251,12 +256,13 @@ function Message({
   const widget = msg.kind !== "none";
   return (
     <article
+      data-chat-message
       className={
         mine
-          ? "ml-auto w-fit max-w-xs rounded-3xl bg-accent px-4 py-3 text-accent-ink"
+          ? "chat-message ml-auto w-fit max-w-xs rounded-3xl bg-accent px-4 py-3 text-accent-ink"
           : widget
-            ? "w-full max-w-sm rounded-3xl bg-surface p-2 text-ink"
-            : "w-fit max-w-xs rounded-3xl bg-surface px-4 py-3 text-ink"
+            ? "chat-message w-full max-w-sm rounded-3xl bg-surface p-2 text-ink"
+            : "chat-message w-fit max-w-xs rounded-3xl bg-surface px-4 py-3 text-ink"
       }
     >
       <p className={widget ? "px-2 pt-2 whitespace-pre-wrap break-words" : "whitespace-pre-wrap break-words"}>
@@ -527,26 +533,75 @@ function freeSlots(format: MeetFormat): Slot[] {
 }
 
 function matchFaq(text: string, faqs: Faq[]): Faq | null {
-  const words = text
-    .toLowerCase()
-    .replace(/[^a-zа-яё0-9\s]/gi, " ")
-    .split(/\s+/)
-    .filter((word) => word.length > 3);
-  if (words.length === 0) return null;
+  const query = faqFeatures(text);
+  if (query.length === 0) return null;
   let best: Faq | null = null;
   let bestScore = 0;
   for (const faq of faqs) {
     if (!faq.q.trim() || !faq.a.trim()) continue;
-    const hay = `${faq.q} ${faq.a}`.toLowerCase();
-    let hits = 0;
-    for (const word of words) if (hay.includes(word)) hits += 1;
-    const score = hits / words.length;
+    const question = new Set(faqFeatures(faq.q));
+    const answer = new Set(faqFeatures(faq.a));
+    let matched = 0;
+    for (const feature of query) {
+      if (question.has(feature)) matched += 1;
+      else if (answer.has(feature)) matched += 0.65;
+    }
+    const score = matched / query.length;
     if (score > bestScore) {
       bestScore = score;
       best = faq;
     }
   }
-  if (!best || bestScore < 0.34) return null;
+  if (!best || bestScore < 0.4) return null;
   return best;
+}
+
+const FAQ_STOP_WORDS = new Set([
+  "а", "без", "бы", "вам", "вас", "ваш", "вы", "где", "для", "до", "же", "за", "и", "из", "или", "как",
+  "к", "ли", "мне", "мы", "на", "над", "наш", "не", "но", "о", "об", "от", "по", "под", "при", "про",
+  "с", "со", "так", "то", "у", "что", "это", "этот", "эта", "я",
+]);
+
+const FAQ_CONCEPTS: { id: string; terms: string[] }[] = [
+  { id: "price", terms: ["цена", "стоимость", "стоить", "платно", "платная", "платный", "оплата", "оплатить", "бесплатно", "бесплатная", "бюджет"] },
+  { id: "duration", terms: ["длительность", "длится", "время", "минут", "час", "долго"] },
+  { id: "format", terms: ["zoom", "зум", "онлайн", "офлайн", "очно", "видеосвязь", "созвон", "формат", "удаленно"] },
+  { id: "meeting", terms: ["встреча", "созвон", "знакомство", "консультация"] },
+  { id: "preparation", terms: ["подготовить", "подготовка", "взять", "принести", "с собой", "документы", "анкета"] },
+  { id: "studio-work", terms: ["услуги", "занимается", "работаете", "работа", "проект", "студия", "компания"] },
+];
+
+const FAQ_SUFFIXES = [
+  "иями", "ями", "ами", "ого", "ему", "ому", "ыми", "ими", "ать", "ять", "ить", "еть", "ться", "ется", "атся",
+  "иями", "ости", "ость", "ение", "ения", "ов", "ев", "ам", "ям", "ах", "ях", "ой", "ый", "ий", "ая", "яя",
+  "ое", "ее", "ую", "юю", "ые", "ие", "ым", "им", "ом", "ем", "ую", "ю", "а", "я", "ы", "и", "е", "о",
+];
+
+function normalizeFaqText(text: string) {
+  return text.toLowerCase().replace(/ё/g, "е").replace(/[^a-zа-я0-9]+/gi, " ").trim();
+}
+
+function stemFaqWord(word: string) {
+  for (const suffix of FAQ_SUFFIXES) {
+    if (word.length >= suffix.length + 3 && word.endsWith(suffix)) return word.slice(0, -suffix.length);
+  }
+  return word;
+}
+
+function faqFeatures(text: string) {
+  const normalized = normalizeFaqText(text);
+  const words = normalized.split(/\s+/).filter((word) => word && !FAQ_STOP_WORDS.has(word));
+  const features = new Set(words.map(stemFaqWord));
+  for (const concept of FAQ_CONCEPTS) {
+    if (
+      concept.terms.some((term) => {
+        const normalizedTerm = normalizeFaqText(term);
+        return normalized.includes(normalizedTerm) || words.some((word) => stemFaqWord(word) === stemFaqWord(normalizedTerm));
+      })
+    ) {
+      features.add(`concept:${concept.id}`);
+    }
+  }
+  return [...features];
 }
 
