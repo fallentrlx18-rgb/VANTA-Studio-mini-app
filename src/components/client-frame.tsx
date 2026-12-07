@@ -49,14 +49,14 @@ export function Aside() {
   );
 }
 
-export function TopBar({ action, title }: { action: ReactNode; title: string }) {
+export function TopBar({ action, title, subtitle = "бот на связи" }: { action: ReactNode; title: string; subtitle?: string }) {
   return (
     <header className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-line px-4">
       <div className="flex min-w-0 items-center gap-3">
         <Mark className="size-9" />
         <div className="min-w-0">
           <h1 className="truncate font-display text-xl leading-none">{title}</h1>
-          <p className="truncate text-sm text-muted">бот на связи</p>
+          <p className="truncate text-sm text-muted">{subtitle}</p>
         </div>
       </div>
       {action}
@@ -73,10 +73,10 @@ export function ClientFrame({ children }: { children: ReactNode }) {
   );
 }
 
-export function AdminLink() {
+export function AdminLink({ label = "Админка" }: { label?: string }) {
   return (
     <Link to="/admin" className={buttonStyles({ tone: "quiet" })}>
-      Админка
+      {label}
     </Link>
   );
 }

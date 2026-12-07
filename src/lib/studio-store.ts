@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { ABOUT, FALLBACK, SEED_FAQS, WELCOME } from "@/lib/content";
-import { labelSlot, upcomingWorkSlots } from "@/lib/dates";
+import { defaultBookingUntil, labelSlot, upcomingWorkSlots } from "@/lib/dates";
+import type { Language } from "@/lib/i18n";
 
 export type MeetFormat = "zoom" | "offline";
 export type LeadStatus = "new" | "confirmed" | "cancelled";
@@ -52,6 +53,7 @@ export type Lead = {
   answers: LeadAnswer[];
   telegramNotified?: boolean;
   telegramNotificationError?: string;
+  language?: Language;
 };
 
 export type DraftLead = {
@@ -74,10 +76,12 @@ type Persisted = {
   formFields: LeadFormField[];
   slots: Slot[];
   leads: Lead[];
+  bookingUntil: string;
 };
 
 type StudioState = Persisted & {
   updateProfile: (patch: Partial<Profile>) => void;
+  updateBookingUntil: (date: string) => void;
   addFaq: () => void;
   updateFaq: (id: string, patch: Partial<Pick<Faq, "q" | "a">>) => void;
   removeFaq: (id: string) => void;
@@ -123,7 +127,7 @@ function seedProfile(): Profile {
     about: ABOUT,
     welcome: WELCOME,
     fallback: FALLBACK,
-    city: "Город пока не указан",
+    city: "Ташкент",
     address: "Адрес офлайн-встречи задаётся в кабинете",
     duration: "40 минут + 20 минут на подготовку",
   };
@@ -136,6 +140,7 @@ function fresh(): Persisted {
     formFields: SEED_FORM_FIELDS.map((field) => ({ ...field, options: [...field.options] })),
     slots: seedSlots(),
     leads: [],
+    bookingUntil: defaultBookingUntil(),
   };
 }
 
@@ -148,6 +153,7 @@ export const useStudio = create<StudioState>()(
     (set, get) => ({
       ...fresh(),
       updateProfile: (patch) => set({ profile: { ...get().profile, ...patch } }),
+      updateBookingUntil: (bookingUntil) => set({ bookingUntil }),
       addFaq: () => set({ faqs: [...get().faqs, { id: uid(), q: "", a: "" }] }),
       updateFaq: (id, patch) =>
         set({
@@ -160,7 +166,7 @@ export const useStudio = create<StudioState>()(
       }),
       removeFormField: (id) => set({ formFields: get().formFields.filter((field) => field.id !== id) }),
       addSlot: (date, time, formats) => {
-        if (!date || !time || formats.length === 0) return;
+        if (!date || !time || formats.length === 0 || date > get().bookingUntil) return;
         if (!/^(0[9]|1\d|20):00$/.test(time)) return;
         const existing = get().slots.find((slot) => slot.date === date && slot.time === time);
         if (existing) {
@@ -243,6 +249,7 @@ export const useStudio = create<StudioState>()(
         formFields: state.formFields,
         slots: state.slots,
         leads: state.leads,
+        bookingUntil: state.bookingUntil,
       }),
       merge: (persisted, current) => {
         const saved = persisted as Partial<Persisted> | undefined;
@@ -254,6 +261,7 @@ export const useStudio = create<StudioState>()(
           formFields: Array.isArray(saved.formFields) ? saved.formFields : current.formFields,
           slots: Array.isArray(saved.slots) ? saved.slots : current.slots,
           leads: Array.isArray(saved.leads) ? saved.leads : current.leads,
+          bookingUntil: typeof saved.bookingUntil === "string" ? saved.bookingUntil : current.bookingUntil,
         };
       },
     },
@@ -283,6 +291,7 @@ export function useStudioReady(): boolean {
               faqs: remote.faqs,
               formFields: Array.isArray(remote.formFields) ? remote.formFields : useStudio.getState().formFields,
               slots: remote.slots,
+              bookingUntil: typeof remote.bookingUntil === "string" ? remote.bookingUntil : useStudio.getState().bookingUntil,
             });
           }
         }

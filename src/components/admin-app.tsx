@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { Check, Plus, Trash2 } from "lucide-react";
 import { Mark } from "@/components/mark";
 import { Button, buttonStyles } from "@/components/ui/button";
-import { compareWhen, isoDate, isPast, labelDate, labelSlot, labelStamp } from "@/lib/dates";
+import { compareWhen, defaultBookingUntil, isoDateUTC, isPast, labelDate, labelSlot, labelStamp, todayInTashkent } from "@/lib/dates";
 import {
   leadsPlain,
   STATUS_LABEL,
@@ -107,7 +107,7 @@ function AdminLive() {
           void fetch("/api/studio-state", {
             method: "PUT",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ profile: state.profile, faqs: state.faqs, slots: state.slots, formFields: state.formFields }),
+            body: JSON.stringify({ profile: state.profile, faqs: state.faqs, slots: state.slots, formFields: state.formFields, bookingUntil: state.bookingUntil }),
           }).then((response) => { if (!response.ok) throw new Error(); setSaveStatus("Все изменения сохранены"); })
             .catch(() => setSaveStatus("Не удалось сохранить. Проверьте соединение и обновите страницу."));
         }, 350);
@@ -316,12 +316,14 @@ function BotPanel() {
 
 function SlotsPanel() {
   const slots = useStudio((state) => state.slots);
+  const bookingUntil = useStudio((state) => state.bookingUntil);
+  const updateBookingUntil = useStudio((state) => state.updateBookingUntil);
   const addSlot = useStudio((state) => state.addSlot);
   const addWorkWeek = useStudio((state) => state.addWorkWeek);
   const removeSlot = useStudio((state) => state.removeSlot);
-  const tomorrow = new Date();
-  tomorrow.setDate(tomorrow.getDate() + 1);
-  const [date, setDate] = useState(isoDate(tomorrow));
+  const tomorrow = new Date(`${todayInTashkent()}T12:00:00Z`);
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const [date, setDate] = useState(isoDateUTC(tomorrow));
   const [time, setTime] = useState("12:00");
   const [zoom, setZoom] = useState(true);
   const [offline, setOffline] = useState(true);
@@ -333,6 +335,7 @@ function SlotsPanel() {
     if (zoom) formats.push("zoom");
     if (offline) formats.push("offline");
     if (!date || !time) return setError("Нужны дата и время.");
+    if (date > bookingUntil) return setError("Дата позже крайнего срока записи.");
     if (!/^(0[9]|1\d|20):00$/.test(time)) return setError("Начало встречи доступно каждый час с 09:00 до 20:00.");
     if (formats.length === 0) return setError("Отметьте Zoom, офлайн или оба.");
     addSlot(date, time, formats);
@@ -343,12 +346,26 @@ function SlotsPanel() {
 
   return (
     <section className="flex flex-col gap-4">
+      <div className="rounded-3xl bg-surface p-4">
+        <h2 className="font-display text-3xl leading-none">Период записи</h2>
+        <p className="mt-2 text-sm text-muted">Клиент сможет выбирать открытые даты не позже этой. Максимальный период — до конца следующего года.</p>
+        <Label text="Запись до">
+          <input
+            type="date"
+            className="field field-line mt-2"
+            value={bookingUntil}
+            min={todayInTashkent()}
+            max={defaultBookingUntil()}
+            onChange={(event) => updateBookingUntil(event.target.value)}
+          />
+        </Label>
+      </div>
       <form onSubmit={submit} className="rounded-3xl bg-surface p-4">
         <h2 className="font-display text-3xl leading-none">Открыть окно</h2>
         <p className="mt-2 text-sm text-muted">Клиент увидит его, только если формат совпадает и окно ещё свободно.</p>
         <div className="mt-4 grid gap-4 md:grid-cols-2">
           <Label text="Дата">
-            <input type="date" className="field field-line" value={date} onChange={(event) => setDate(event.target.value)} />
+            <input type="date" min={todayInTashkent()} max={bookingUntil} className="field field-line" value={date} onChange={(event) => setDate(event.target.value)} />
           </Label>
           <Label text="Время">
             <input type="time" step={3600} min="09:00" max="20:00" className="field field-line" value={time} onChange={(event) => setTime(event.target.value)} />

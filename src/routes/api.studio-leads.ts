@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { randomUUID } from "node:crypto";
 import { getSql } from "@/lib/db";
 import { labelSlot, phoneDigits } from "@/lib/dates";
+import { LOCALE, type Language } from "@/lib/i18n";
 import { isAdminRequest } from "@/lib/admin-session.server";
 import { sendConfirmationMessage, telegramUserIdFromInitData } from "@/lib/telegram.server";
 
@@ -10,6 +11,7 @@ type LeadRow = {
   contact_name: string; phone: string; note: string; format: "zoom" | "offline";
   slot_id: string; slot_label: string; status: "new" | "confirmed" | "cancelled";
   answers: Array<{ fieldId: string; label: string; type: string; value: string | string[] }>;
+  language: Language;
   telegram_user_id: string | null; telegram_notified_at: Date | string | null; telegram_notification_error: string | null;
 };
 
@@ -33,6 +35,7 @@ function serialize(row: LeadRow) {
     slotLabel: row.slot_label,
     status: row.status,
     answers: row.answers ?? [],
+    language: row.language ?? "ru",
     telegramNotified: Boolean(row.telegram_notified_at),
     telegramNotificationError: row.telegram_notification_error ?? "",
   };
@@ -65,6 +68,7 @@ export const Route = createFileRoute("/api/studio-leads")({
           const note = typeof input.note === "string" ? input.note.trim().slice(0, 2000) : "";
           const format = input.format;
           const slotId = typeof input.slotId === "string" ? input.slotId : "";
+          const language: Language = input.language === "uz" || input.language === "en" ? input.language : "ru";
           if (company.length < 2 || owner.length < 2 || contactName.length < 2 || phoneDigits(phone).length < 10 || !slotId || (format !== "zoom" && format !== "offline")) {
             return Response.json({ error: "Проверьте заполнение анкеты" }, { status: 400 });
           }
@@ -113,14 +117,15 @@ export const Route = createFileRoute("/api/studio-leads")({
                 where slot->>'id' = ${slotId}
                   and slot->>'leadId' is null
                   and slot->'formats' @> jsonb_build_array(${format}::text)
-                  and ((slot->>'date') || ' ' || (slot->>'time'))::timestamp > now()
+                  and (slot->>'date')::date <= s.booking_until
+                  and (((slot->>'date') || ' ' || (slot->>'time'))::timestamp at time zone 'Asia/Tashkent') > now()
               )
               returning id
             ), created as (
               insert into vanta_studio_leads
-                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status, answers, telegram_user_id)
+                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status, answers, telegram_user_id, language)
               select ${id}, ${company}, ${owner}, ${contactName}, ${phone}, ${note}, ${format},
-                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new', ${JSON.stringify(answers)}::jsonb, ${telegramUserId}
+                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new', ${JSON.stringify(answers)}::jsonb, ${telegramUserId}, ${language}
               from claimed returning *
             ) select * from created
           `;
@@ -171,7 +176,18 @@ export const Route = createFileRoute("/api/studio-leads")({
             } else if (!prior.telegram_user_id) {
               notificationError = "Не найден Telegram ID клиента. Клиент должен открыть мини-приложение внутри бота.";
             } else {
-              const text = `Ваша заявка в Vanta Studio подтверждена.\n\nВстреча: ${prior.slot_label}\nФормат: ${prior.format === "zoom" ? "Zoom" : "офлайн"}.`;
+              const language = prior.language ?? "ru";
+              const stateRows = await sql<{ slots: Array<Record<string, unknown>> }>`select slots from vanta_studio_state where id = true`;
+              const slot = stateRows[0]?.slots?.find((item) => item.id === prior.slot_id);
+              const when = slot && typeof slot.date === "string" && typeof slot.time === "string"
+                ? labelSlot(slot.date, slot.time, LOCALE[language])
+                : prior.slot_label;
+              const format = prior.format === "zoom" ? "Zoom" : language === "ru" ? "офлайн" : language === "uz" ? "oflayn" : "in person";
+              const text = language === "uz"
+                ? `Vanta Studio’dagi arizangiz tasdiqlandi.\n\nUchrashuv: ${when}\nFormat: ${format}.`
+                : language === "en"
+                  ? `Your Vanta Studio request is confirmed.\n\nMeeting: ${when}\nFormat: ${format}.`
+                  : `Ваша заявка в Vanta Studio подтверждена.\n\nВстреча: ${when}\nФормат: ${format}.`;
               const sent = await sendConfirmationMessage(botToken, prior.telegram_user_id, text);
               notificationSent = sent.ok;
               if (!sent.ok) notificationError = sent.error;

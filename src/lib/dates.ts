@@ -1,19 +1,4 @@
-const MONTHS = [
-  "января",
-  "февраля",
-  "марта",
-  "апреля",
-  "мая",
-  "июня",
-  "июля",
-  "августа",
-  "сентября",
-  "октября",
-  "ноября",
-  "декабря",
-];
-
-const WEEKDAYS = ["вс", "пн", "вт", "ср", "чт", "пт", "сб"];
+export const APP_TIME_ZONE = "Asia/Tashkent";
 
 export function isoDate(d: Date): string {
   const y = d.getFullYear();
@@ -22,34 +7,59 @@ export function isoDate(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+export function isoDateUTC(d: Date): string {
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+export function todayInTashkent(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: APP_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const part = (type: string) => parts.find((value) => value.type === type)?.value ?? "00";
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+export function defaultBookingUntil(now = new Date()): string {
+  const year = Number(todayInTashkent(now).slice(0, 4)) + 1;
+  return `${year}-12-31`;
+}
+
 export function parseISODate(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y ?? 1970, (m ?? 1) - 1, d ?? 1);
+  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1, 12));
 }
 
-export function labelDate(iso: string): string {
+export function labelDate(iso: string, locale = "ru-RU"): string {
   const d = parseISODate(iso);
-  const month = MONTHS[d.getMonth()] ?? "";
-  const wd = WEEKDAYS[d.getDay()] ?? "";
-  return `${wd}, ${d.getDate()} ${month}`;
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    timeZone: "UTC",
+  }).format(d);
 }
 
-export function labelSlot(iso: string, time: string): string {
-  return `${labelDate(iso)} · ${time}`;
+export function labelSlot(iso: string, time: string, locale = "ru-RU"): string {
+  return `${labelDate(iso, locale)} · ${time}`;
 }
 
 export function labelStamp(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
-  const time = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  return `${labelDate(isoDate(d))} · ${time}`;
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone: APP_TIME_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+  const date = todayInTashkent(d);
+  return `${labelDate(date)} · ${time}`;
 }
 
 export function isPast(date: string, time: string, now = new Date()): boolean {
-  const [hh, mm] = time.split(":").map(Number);
-  const d = parseISODate(date);
-  d.setHours(hh ?? 0, mm ?? 0, 0, 0);
-  return d.getTime() < now.getTime();
+  const dateTime = new Date(`${date}T${time}:00+05:00`);
+  return Number.isNaN(dateTime.getTime()) || dateTime.getTime() < now.getTime();
 }
 
 export function compareWhen(
@@ -64,19 +74,18 @@ export function upcomingWorkSlots(
   times: string[],
 ): { date: string; time: string }[] {
   const out: { date: string; time: string }[] = [];
-  const cursor = new Date();
-  cursor.setDate(cursor.getDate() + 1);
-  cursor.setHours(0, 0, 0, 0);
+  const cursor = parseISODate(todayInTashkent());
+  cursor.setUTCDate(cursor.getUTCDate() + 1);
   let guard = 0;
   let foundDays = 0;
   while (foundDays < days && guard < 48) {
     guard += 1;
-    const day = cursor.getDay();
+    const day = cursor.getUTCDay();
     if (day !== 0 && day !== 6) {
       foundDays += 1;
-      for (const time of times) out.push({ date: isoDate(cursor), time });
+      for (const time of times) out.push({ date: isoDateUTC(cursor), time });
     }
-    cursor.setDate(cursor.getDate() + 1);
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return out;
 }
