@@ -30,6 +30,7 @@ type ChatMsg = {
 type TelegramWindow = Window & {
   Telegram?: {
     WebApp?: {
+      initData?: string;
       HapticFeedback?: { impactOccurred?: (style: "light") => void };
     };
   };
@@ -456,6 +457,7 @@ function IntakeForm({
         body: JSON.stringify({
           company: company.trim(), owner: owner.trim(), contactName: contactName.trim(),
           phone: phone.trim(), note: note.trim(), format, slotId, answers,
+          telegramInitData: (window as TelegramWindow).Telegram?.WebApp?.initData ?? "",
         }),
       });
       const result = await response.json();
