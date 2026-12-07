@@ -19,6 +19,15 @@ export type Profile = {
 };
 
 export type Faq = { id: string; q: string; a: string };
+export type LeadFormFieldType = "text" | "textarea" | "select" | "multiselect";
+export type LeadFormField = {
+  id: string;
+  label: string;
+  type: LeadFormFieldType;
+  required: boolean;
+  options: string[];
+};
+export type LeadAnswer = { fieldId: string; label: string; type: LeadFormFieldType; value: string | string[] };
 
 export type Slot = {
   id: string;
@@ -40,6 +49,7 @@ export type Lead = {
   slotId: string;
   slotLabel: string;
   status: LeadStatus;
+  answers: LeadAnswer[];
 };
 
 export type DraftLead = {
@@ -50,6 +60,7 @@ export type DraftLead = {
   note: string;
   format: MeetFormat;
   slotId: string;
+  answers: LeadAnswer[];
 };
 
 type BookResult = { ok: true; lead: Lead } | { ok: false; reason: string };
@@ -58,6 +69,7 @@ type StatusResult = { ok: true } | { ok: false; reason: string };
 type Persisted = {
   profile: Profile;
   faqs: Faq[];
+  formFields: LeadFormField[];
   slots: Slot[];
   leads: Lead[];
 };
@@ -67,13 +79,24 @@ type StudioState = Persisted & {
   addFaq: () => void;
   updateFaq: (id: string, patch: Partial<Pick<Faq, "q" | "a">>) => void;
   removeFaq: (id: string) => void;
+  addFormField: () => void;
+  updateFormField: (id: string, patch: Partial<LeadFormField>) => void;
+  removeFormField: (id: string) => void;
   addSlot: (date: string, time: string, formats: MeetFormat[]) => void;
   addWorkWeek: () => void;
   removeSlot: (id: string) => void;
   book: (draft: DraftLead) => BookResult;
   setStatus: (id: string, status: LeadStatus) => StatusResult;
-  reset: () => void;
 };
+
+export const BOOKING_HOURS = Array.from({ length: 12 }, (_, index) => `${String(index + 9).padStart(2, "0")}:00`);
+
+export const SEED_FORM_FIELDS: LeadFormField[] = [
+  { id: "project-category", label: "Категория проекта", type: "select", required: true, options: ["Услуги", "Интернет-магазин", "Образование", "Творческий проект", "IT и технологии", "Другое"] },
+  { id: "project-description", label: "Коротко о проекте", type: "textarea", required: true, options: [] },
+  { id: "meeting-goal", label: "С какой целью обращаетесь?", type: "textarea", required: true, options: [] },
+  { id: "project-link", label: "Сайт или соцсеть", type: "text", required: false, options: [] },
+];
 
 export const STATUS_LABEL: Record<LeadStatus, string> = {
   new: "Новая",
@@ -82,7 +105,7 @@ export const STATUS_LABEL: Record<LeadStatus, string> = {
 };
 
 function seedSlots(): Slot[] {
-  return upcomingWorkSlots(4, ["11:00", "15:00"]).map((slot) => ({
+  return upcomingWorkSlots(4, BOOKING_HOURS).map((slot) => ({
     id: `slot-${slot.date}-${slot.time}`,
     date: slot.date,
     time: slot.time,
@@ -100,7 +123,7 @@ function seedProfile(): Profile {
     fallback: FALLBACK,
     city: "Город пока не указан",
     address: "Адрес офлайн-встречи задаётся в кабинете",
-    duration: "40 минут",
+    duration: "40 минут + 20 минут на подготовку",
   };
 }
 
@@ -108,6 +131,7 @@ function fresh(): Persisted {
   return {
     profile: seedProfile(),
     faqs: SEED_FAQS.map((faq) => ({ ...faq })),
+    formFields: SEED_FORM_FIELDS.map((field) => ({ ...field, options: [...field.options] })),
     slots: seedSlots(),
     leads: [],
   };
@@ -128,8 +152,14 @@ export const useStudio = create<StudioState>()(
           faqs: get().faqs.map((faq) => (faq.id === id ? { ...faq, ...patch } : faq)),
         }),
       removeFaq: (id) => set({ faqs: get().faqs.filter((faq) => faq.id !== id) }),
+      addFormField: () => set({ formFields: [...get().formFields, { id: uid(), label: "Новый вопрос", type: "text", required: false, options: [] }] }),
+      updateFormField: (id, patch) => set({
+        formFields: get().formFields.map((field) => field.id === id ? { ...field, ...patch } : field),
+      }),
+      removeFormField: (id) => set({ formFields: get().formFields.filter((field) => field.id !== id) }),
       addSlot: (date, time, formats) => {
         if (!date || !time || formats.length === 0) return;
+        if (!/^(0[9]|1\d|20):00$/.test(time)) return;
         const existing = get().slots.find((slot) => slot.date === date && slot.time === time);
         if (existing) {
           const merged = Array.from(new Set([...existing.formats, ...formats]));
@@ -148,7 +178,7 @@ export const useStudio = create<StudioState>()(
         });
       },
       addWorkWeek: () => {
-        for (const slot of upcomingWorkSlots(5, ["11:00", "16:00"])) {
+        for (const slot of upcomingWorkSlots(5, BOOKING_HOURS)) {
           get().addSlot(slot.date, slot.time, ["zoom", "offline"]);
         }
       },
@@ -175,6 +205,7 @@ export const useStudio = create<StudioState>()(
           slotId: slot.id,
           slotLabel: labelSlot(slot.date, slot.time),
           status: "new",
+          answers: draft.answers,
         };
         set({
           leads: [lead, ...get().leads],
@@ -199,16 +230,6 @@ export const useStudio = create<StudioState>()(
         });
         return { ok: true };
       },
-      reset: () => {
-        const defaults = fresh();
-        const current = get();
-        const bookedSlots = current.slots.filter((slot) => slot.leadId);
-        set({
-          ...defaults,
-          slots: [...defaults.slots, ...bookedSlots.filter((slot) => !defaults.slots.some((item) => item.id === slot.id))],
-          leads: current.leads,
-        });
-      },
     }),
     {
       name: "vanta-studio-v1",
@@ -217,6 +238,7 @@ export const useStudio = create<StudioState>()(
       partialize: (state) => ({
         profile: state.profile,
         faqs: state.faqs,
+        formFields: state.formFields,
         slots: state.slots,
         leads: state.leads,
       }),
@@ -227,6 +249,7 @@ export const useStudio = create<StudioState>()(
           ...current,
           profile: { ...current.profile, ...saved.profile },
           faqs: Array.isArray(saved.faqs) ? saved.faqs : current.faqs,
+          formFields: Array.isArray(saved.formFields) ? saved.formFields : current.formFields,
           slots: Array.isArray(saved.slots) ? saved.slots : current.slots,
           leads: Array.isArray(saved.leads) ? saved.leads : current.leads,
         };
@@ -253,7 +276,12 @@ export function useStudioReady(): boolean {
         if (response.ok) {
           const remote = await response.json() as Partial<Persisted>;
           if (remote.profile && Array.isArray(remote.faqs) && Array.isArray(remote.slots)) {
-            useStudio.setState({ profile: remote.profile, faqs: remote.faqs, slots: remote.slots });
+            useStudio.setState({
+              profile: remote.profile,
+              faqs: remote.faqs,
+              formFields: Array.isArray(remote.formFields) ? remote.formFields : useStudio.getState().formFields,
+              slots: remote.slots,
+            });
           }
         }
       } catch {
@@ -288,4 +316,3 @@ export function leadsPlain(leads: Lead[]): string {
     )
     .join("\n\n");
 }
-
