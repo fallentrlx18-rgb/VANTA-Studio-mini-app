@@ -8,6 +8,7 @@ type LeadRow = {
   id: string; created_at: Date | string; company: string; owner: string;
   contact_name: string; phone: string; note: string; format: "zoom" | "offline";
   slot_id: string; slot_label: string; status: "new" | "confirmed" | "cancelled";
+  answers: Array<{ fieldId: string; label: string; type: string; value: string | string[] }>;
 };
 
 function requireDatabase() {
@@ -29,6 +30,7 @@ function serialize(row: LeadRow) {
     slotId: row.slot_id,
     slotLabel: row.slot_label,
     status: row.status,
+    answers: row.answers ?? [],
   };
 }
 
@@ -63,9 +65,28 @@ export const Route = createFileRoute("/api/studio-leads")({
             return Response.json({ error: "Проверьте заполнение анкеты" }, { status: 400 });
           }
           const sql = await getSql();
-          const stateRows = await sql<{ slots: Array<Record<string, unknown>> }>`select slots from vanta_studio_state where id = true`;
+          const stateRows = await sql<{ slots: Array<Record<string, unknown>>; form_fields: Array<Record<string, unknown>> }>`select slots, form_fields from vanta_studio_state where id = true`;
+          const fields = stateRows[0]?.form_fields ?? [];
+          const inputAnswers = input.answers;
+          if (!Array.isArray(inputAnswers)) return Response.json({ error: "Заполните вопросы анкеты" }, { status: 400 });
+          const answers = [] as Array<{ fieldId: string; label: string; type: string; value: string | string[] }>;
+          for (const field of fields) {
+            const id = String(field.id ?? "");
+            const value = inputAnswers.find((item) => item && typeof item === "object" && (item as Record<string, unknown>).fieldId === id) as Record<string, unknown> | undefined;
+            const raw = value?.value;
+            const normalized = Array.isArray(raw) ? raw.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean) : typeof raw === "string" ? raw.trim().slice(0, 4000) : "";
+            const empty = Array.isArray(normalized) ? normalized.length === 0 : !normalized;
+            if (field.required && empty) return Response.json({ error: `Заполните поле «${String(field.label)}»` }, { status: 400 });
+            if (!empty && (field.type === "select" || field.type === "multiselect")) {
+              const selected = Array.isArray(normalized) ? normalized : [normalized];
+              const options = Array.isArray(field.options) ? field.options : [];
+              if (selected.some((item) => !options.includes(item))) return Response.json({ error: `Проверьте ответ в поле «${String(field.label)}»` }, { status: 400 });
+            }
+            if (!empty) answers.push({ fieldId: id, label: String(field.label ?? "Вопрос"), type: String(field.type ?? "text"), value: normalized });
+          }
+          if (inputAnswers.length !== fields.length) return Response.json({ error: "Анкета изменилась. Обновите страницу и заполните её заново." }, { status: 409 });
           const slot = stateRows[0]?.slots?.find((item) => item.id === slotId);
-          if (!slot || typeof slot.date !== "string" || typeof slot.time !== "string") {
+          if (!slot || typeof slot.date !== "string" || typeof slot.time !== "string" || !/^(0[9]|1\d|20):00$/.test(slot.time)) {
             return Response.json({ error: "Это время больше недоступно. Обновите расписание." }, { status: 409 });
           }
           const id = randomUUID();
@@ -90,9 +111,9 @@ export const Route = createFileRoute("/api/studio-leads")({
               returning id
             ), created as (
               insert into vanta_studio_leads
-                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status)
+                (id, company, owner, contact_name, phone, note, format, slot_id, slot_label, status, answers)
               select ${id}, ${company}, ${owner}, ${contactName}, ${phone}, ${note}, ${format},
-                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new'
+                ${slotId}, ${labelSlot(slot.date, slot.time)}, 'new', ${JSON.stringify(answers)}::jsonb
               from claimed returning *
             ) select * from created
           `;
@@ -138,4 +159,3 @@ export const Route = createFileRoute("/api/studio-leads")({
     },
   },
 });
-
