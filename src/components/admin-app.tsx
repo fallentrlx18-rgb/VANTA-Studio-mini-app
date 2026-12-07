@@ -406,6 +406,7 @@ function LeadsPanel() {
   const [copied, setCopied] = useState("");
   const [plain, setPlain] = useState("");
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const visible = leads.filter((lead) => (filter === "all" ? true : lead.status === filter));
 
   async function copyAll() {
@@ -419,18 +420,27 @@ function LeadsPanel() {
     }
   }
 
-  async function change(id: string, status: LeadStatus) {
+  async function change(id: string, status: LeadStatus, retryNotification = false) {
     setError("");
+    setNotice("");
     try {
       const response = await fetch("/api/studio-leads", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id, status }),
+        body: JSON.stringify({ id, status, retryNotification }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error ?? "Не удалось обновить заявку");
       const updateStatus = useStudio.getState().setStatus(id, status);
       if (!updateStatus.ok) throw new Error(updateStatus.reason);
+      useStudio.setState((state) => ({ leads: state.leads.map((lead) => lead.id === id ? {
+        ...lead,
+        telegramNotified: Boolean(result.notificationSent),
+        telegramNotificationError: result.notificationError ?? "",
+      } : lead) }));
+      if (status === "confirmed") setNotice(result.notificationSent
+        ? "Заявка подтверждена, бот уведомил клиента."
+        : `Заявка подтверждена, но уведомление не отправлено: ${result.notificationError ?? "ошибка Telegram"}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Не удалось обновить заявку");
     }
@@ -458,6 +468,7 @@ function LeadsPanel() {
         </Button>
       </div>
       {error ? <p className="text-sm text-accent">{error}</p> : null}
+      {notice ? <p role="status" className="text-sm text-muted">{notice}</p> : null}
       {plain ? (
         <textarea className="field field-area" readOnly value={plain} aria-label="Текст заявок" />
       ) : null}
@@ -501,11 +512,16 @@ function LeadsPanel() {
             </dl>
             {lead.note ? <p className="mt-3 text-sm">{lead.note}</p> : null}
             {lead.answers?.length ? <dl className="mt-3 grid gap-3 rounded-2xl bg-canvas p-3 text-sm">{lead.answers.map((answer) => <Info key={answer.fieldId} k={answer.label} v={Array.isArray(answer.value) ? answer.value.join(", ") : answer.value} />)}</dl> : null}
+            {lead.telegramNotificationError ? <p className="mt-3 text-sm text-accent">Уведомление Telegram: {lead.telegramNotificationError}</p> : null}
             <div className="mt-4 flex flex-wrap gap-2">
               {lead.status !== "confirmed" ? (
                 <Button onClick={() => change(lead.id, "confirmed")}>
                   <Check className="size-4" />
                   Подтвердить
+                </Button>
+              ) : !lead.telegramNotified ? (
+                <Button onClick={() => change(lead.id, "confirmed", true)}>
+                  Повторить уведомление
                 </Button>
               ) : null}
               {lead.status !== "cancelled" ? (
