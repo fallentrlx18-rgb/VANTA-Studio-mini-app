@@ -58,6 +58,35 @@
 }
 
 @layer components {
+  .client-frame button:not(:disabled) {
+    transition: transform 150ms ease, background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .client-frame button:not(:disabled):active {
+    transform: scale(0.98);
+  }
+
+  .client-frame button:not(:disabled):focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 3px;
+  }
+
+  .chat-message {
+    animation: chat-message-in 180ms ease-out both;
+    transform-origin: bottom center;
+  }
+
+  @keyframes chat-message-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
   .field {
     width: 100%;
     border-radius: 0.75rem;
@@ -113,3 +142,4 @@
     transition: none !important;
   }
 }
+
